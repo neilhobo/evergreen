@@ -122,18 +122,27 @@ public class StockController : ControllerBase
             .Where(t => t.DateDeleted == null && !t.IsTransfer
                 && t.DateMadeCurrentStock != null && t.LocationId != null)
             .ToListAsync(ct);
-        var latest = takes
+        // Which takes still count, per location. A take sets ONLY the products on it
+        // (IsPartial), so a location's counts are layered: the latest legacy full-snapshot
+        // take (a product not on it had no stock there), then each later take overwriting
+        // just its own products. Takes older than that snapshot were replaced by it.
+        var layers = takes
             .GroupBy(t => t.LocationId!.Value)
-            .ToDictionary(
-                g => g.Key,
-                g => g.OrderByDescending(t => t.DateMadeCurrentStock).ThenByDescending(t => t.Id).First());
+            .ToDictionary(g => g.Key, g =>
+            {
+                var ordered = g.OrderBy(t => t.DateMadeCurrentStock).ThenBy(t => t.Id).ToList();
+                var full = ordered.LastOrDefault(t => !t.IsPartial);
+                var start = full == null ? 0 : ordered.IndexOf(full);
+                return (Full: full, Stack: ordered.Skip(start).ToList());
+            });
 
         var transfers = await _db.Set<StockTake>().AsNoTracking()
             .Where(t => t.DateDeleted == null && t.IsTransfer
                 && t.LocationId != null && t.FromLocationId != null)
             .ToListAsync(ct);
 
-        var ids = latest.Values.Select(t => t.Id).Concat(transfers.Select(t => t.Id)).ToList();
+        var ids = layers.Values.SelectMany(l => l.Stack).Select(t => t.Id)
+            .Concat(transfers.Select(t => t.Id)).ToList();
         var itemsByTake = (await _db.Set<StockTakeItem>().AsNoTracking()
                 .Where(i => ids.Contains(i.StockTakeId))
                 .ToListAsync(ct))
@@ -147,9 +156,31 @@ public class StockController : ControllerBase
             d[product] = d.GetValueOrDefault(product) + qty;
         }
 
-        foreach (var (loc, take) in latest)
-            foreach (var i in itemsByTake.GetValueOrDefault(take.Id) ?? [])
-                Add(loc, i.ProductId, i.PalletCount);
+        // When each (location, product) was last counted: a transfer or manual correction
+        // only applies if it is dated after that. A product no take has set since the full
+        // snapshot dates from the snapshot; with no snapshot at all, everything applies.
+        var countedAt = new Dictionary<(int Loc, int Product), DateTime>();
+        var snapshotAt = new Dictionary<int, DateTime>();
+        foreach (var (loc, layer) in layers)
+        {
+            foreach (var take in layer.Stack)
+            {
+                var when = take.DateMadeCurrentStock!.Value;
+                var perProduct = (itemsByTake.GetValueOrDefault(take.Id) ?? [])
+                    .GroupBy(i => i.ProductId)
+                    .Select(g => (ProductId: g.Key, Qty: g.Sum(i => i.PalletCount)));
+                if (take == layer.Full) snapshotAt[loc] = when;
+                foreach (var (productId, qty) in perProduct)
+                {
+                    if (!result.TryGetValue(loc, out var d)) result[loc] = d = new Dictionary<int, int>();
+                    d[productId] = qty; // overwrite: this take re-counted the product
+                    countedAt[(loc, productId)] = when;
+                }
+            }
+        }
+        bool After(int loc, int product, DateTime? when) =>
+            countedAt.TryGetValue((loc, product), out var c) ? when > c
+            : !snapshotAt.TryGetValue(loc, out var s) || when > s;
 
         foreach (var tr in transfers.OrderBy(t => t.DateCreated).ThenBy(t => t.Id))
         {
@@ -157,20 +188,18 @@ public class StockController : ControllerBase
             var to = tr.LocationId!.Value;
             foreach (var i in itemsByTake.GetValueOrDefault(tr.Id) ?? [])
             {
-                if (!latest.TryGetValue(from, out var fb) || tr.DateCreated > fb.DateMadeCurrentStock)
-                    Add(from, i.ProductId, -i.PalletCount);
-                if (!latest.TryGetValue(to, out var tb) || tr.DateCreated > tb.DateMadeCurrentStock)
-                    Add(to, i.ProductId, i.PalletCount);
+                if (After(from, i.ProductId, tr.DateCreated)) Add(from, i.ProductId, -i.PalletCount);
+                if (After(to, i.ProductId, tr.DateCreated)) Add(to, i.ProductId, i.PalletCount);
             }
         }
 
         // Manual stock corrections: "ManualAdd" history rows (EntityId = location id)
-        // add to their location until a newer take there re-counts the stock.
+        // add to their location until a newer take there re-counts the product.
         var manualAdds = await _db.Set<StockHistory>().AsNoTracking()
             .Where(h => h.TransactionType == "ManualAdd")
             .ToListAsync(ct);
         foreach (var m in manualAdds)
-            if (!latest.TryGetValue(m.EntityId, out var mbase) || m.DateCreated > mbase.DateMadeCurrentStock)
+            if (After(m.EntityId, m.ProductId, m.DateCreated))
                 Add(m.EntityId, m.ProductId, m.Quantity);
 
         // A movement can't drive a location negative in the views even if data drifts.
@@ -757,11 +786,12 @@ WHERE r.rn <= {-input.PalletCount}", ct);
     }
 
     // POST /api/stock/takes/{id}/make-current — apply an OPEN stock take to the pallet
-    // master list. Effective stock = this take's counts PLUS the latest made-current take
-    // of every other location, summed per product. For each product the newest N pallets
-    // stay in stock (pallets previously marked out come back if the combined counts now
-    // cover them); every other pallet is marked out with method "StockTake". Stock is
-    // counts-only — pallet identity within a location is never tracked.
+    // master list, for the products ON THE TAKE ONLY (like a bag stock take: a product
+    // that was not entered is not touched; enter 0 to clear one). For each counted product
+    // the new total = this take's count PLUS what every other location holds of it; the
+    // newest N pallets stay in stock (pallets previously marked out come back if the total
+    // now covers them) and its older pallets are marked out with method "StockTake".
+    // Stock is counts-only — pallet identity within a location is never tracked.
     [HttpPost("takes/{id:int}/make-current")]
     public async Task<ActionResult<MakeCurrentResultDto>> MakeCurrent(int id, CancellationToken ct = default)
     {
@@ -775,30 +805,40 @@ WHERE r.rn <= {-input.PalletCount}", ct);
         if (take.LocationId == null)
             return BadRequest("Set a location on this stock take first.");
 
-        // Effective counts = this take's items + every OTHER location's standing counts
-        // (their latest made-current take adjusted by later transfers).
+        // ONLY the products on this take are set (a product entered as 0 is set to zero
+        // here); every product that is not on it is left exactly as it is.
+        var counted = (await _db.Set<StockTakeItem>().AsNoTracking()
+                .Where(i => i.StockTakeId == take.Id)
+                .ToListAsync(ct))
+            .GroupBy(i => i.ProductId)
+            .ToDictionary(g => g.Key, g => g.Sum(i => i.PalletCount));
+        if (counted.Count == 0)
+            return BadRequest("This stock take has no products on it — add what was counted first.");
+
+        // A product's new pallet total = what was counted here + what every other location
+        // holds of it (their standing counts). This location's old figure is replaced.
         var standing = await StandingCountsAsync(ct);
-        standing.Remove(take.LocationId.Value);
         var perProduct = new Dictionary<int, int>();
-        foreach (var d in standing.Values)
-            foreach (var kv in d)
-                perProduct[kv.Key] = perProduct.GetValueOrDefault(kv.Key) + kv.Value;
-        var thisItems = await _db.Set<StockTakeItem>().AsNoTracking()
-            .Where(i => i.StockTakeId == take.Id)
-            .ToListAsync(ct);
-        foreach (var i in thisItems)
-            perProduct[i.ProductId] = perProduct.GetValueOrDefault(i.ProductId) + i.PalletCount;
+        foreach (var (loc, d) in standing)
+            foreach (var (productId, qty) in d)
+            {
+                if (loc == take.LocationId.Value && counted.ContainsKey(productId)) continue;
+                perProduct[productId] = perProduct.GetValueOrDefault(productId) + qty;
+            }
+        foreach (var (productId, qty) in counted)
+            perProduct[productId] = perProduct.GetValueOrDefault(productId) + qty;
 
         // Keyed by Gtin13 (how pallets are matched); products with no Gtin13 can't be
-        // matched to pallets and are skipped.
+        // matched to pallets and are skipped. Only codes with a product on this take are
+        // touched (products sharing a code are summed, as pallets can't tell them apart).
         var prodIds = perProduct.Keys.ToList();
         var totals = (await _db.Set<Product>().AsNoTracking()
-                // Cubic meter products carry no stock: never given placeholder pallets, and
-                // left out of the totals so any pallet of theirs is marked out below.
+                // Cubic meter products carry no stock: never given placeholder pallets.
                 .Where(p => prodIds.Contains(p.Id) && p.Gtin13 != null && p.SoldBy != ProductSoldBy.CubicMeter)
                 .Select(p => new { p.Id, p.Gtin13, p.Gtin })
                 .ToListAsync(ct))
             .GroupBy(p => p.Gtin13!)
+            .Where(g => g.Any(p => counted.ContainsKey(p.Id)))
             .Select(g => new
             {
                 Gtin13 = g.Key,
@@ -858,16 +898,8 @@ JOIN (SELECT id, ROW_NUMBER() OVER (ORDER BY DateCreated DESC, id DESC) AS rn
 WHERE r.rn > {t.Count} AND cp.DateOutOfStock IS NULL", ct);
         }
 
-        // Products not counted in any effective take have no stock anywhere — mark all
-        // their in-stock pallets out.
-        var gtins = totals.Select(t => t.Gtin13).ToList();
-        markedOut += await _db.Set<CodicoPalletEntity>()
-            .Where(p => p.DateOutOfStock == null && (p.Code13 == null || !gtins.Contains(p.Code13)))
-            .ExecuteUpdateAsync(s => s
-                .SetProperty(p => p.DateOutOfStock, now)
-                .SetProperty(p => p.OutOfStockMethod, "StockTake")
-                .SetProperty(p => p.OutOfStockStockTakeId, take.Id), ct);
-
+        // Pallets of products that are not on this take are deliberately left alone.
+        take.IsPartial = true;
         take.DateMadeCurrentStock = now;
         await _db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -947,6 +979,8 @@ public class StockMovementDto
     public string Reference { get; set; } = "";
     public int Qty { get; set; }
     public int Direction { get; set; } // +1 add, -1 deplete, 0 transfer
+    // Bag history "Note" rows only: the note's text (Qty is 0 — a note moves nothing).
+    public string? Note { get; set; }
 }
 
 public class MakeCurrentResultDto

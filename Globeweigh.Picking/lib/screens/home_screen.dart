@@ -18,6 +18,7 @@ import '../widgets/gradient_bg.dart';
 import '../widgets/wordmark.dart';
 import 'login_screen.dart';
 import 'pending_loads_screen.dart';
+import 'settings_screen.dart';
 
 /// Landing screen — navy immersive entry with the Globeweigh wordmark and the
 /// primary "Pending Loads" action. Also checks for a queued release and lets the
@@ -433,11 +434,40 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               ),
-              _DeviceInfoPanel(
-                name: _deviceName,
-                ipAddress: _ipAddress,
-                version: _version,
-                patch: _patch.currentPatch,
+              // Device details bottom-left; Settings (scanner setup) bottom-right.
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    child: _DeviceInfoPanel(
+                      name: _deviceName,
+                      ipAddress: _ipAddress,
+                      version: _version,
+                      patch: _patch.currentPatch,
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(0, 0, 20, 20),
+                    child: IconButton(
+                      tooltip: 'Settings',
+                      iconSize: 28,
+                      padding: const EdgeInsets.all(14),
+                      icon: const Icon(Icons.settings),
+                      style: IconButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        backgroundColor: Colors.white.withValues(alpha: 0.08),
+                        side: BorderSide(
+                          color: Colors.white.withValues(alpha: 0.18),
+                        ),
+                      ),
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const SettingsScreen(),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

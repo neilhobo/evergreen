@@ -329,6 +329,9 @@ public class SalesOrdersController : ControllerBase
         input.OrderNo = null; // a new order always takes the next number
         input.SalesRepId = order.SalesUserId; // the rep who sent it, fixed from here on
         input.Items = input.Items.Where(i => i.ProductId > 0).ToList();
+        // The rep's note goes with the order. TauriAdmin's order dialog does not send it back,
+        // so nothing sent means "as the rep wrote it", not "cleared".
+        input.RepComments = Clean(input.RepComments) ?? order.RepComments;
         var dispatch = await DispatchController.InsertOrder(_db, input, this.GetUserId(), ct);
 
         var asSent = new SalesOrderInput
@@ -339,6 +342,7 @@ public class SalesOrdersController : ControllerBase
             PoNumber = input.PoNumber,
             Comments = input.Comments,
             PickingComments = input.PickingComments,
+            RepComments = input.RepComments,
             HasPos = input.HasPos,
             Items = input.Items,
         };
@@ -500,6 +504,7 @@ public class SalesOrdersController : ControllerBase
         order.PoNumber = Clean(input.PoNumber);
         order.Comments = Clean(input.Comments);
         order.PickingComments = Clean(input.PickingComments);
+        order.RepComments = Clean(input.RepComments);
         order.HasPos = input.HasPos;
     }
 
@@ -581,6 +586,7 @@ public class SalesOrdersController : ControllerBase
         Text("PO", order.PoNumber, input.PoNumber);
         Text("Delivery note comments", order.Comments, input.Comments);
         Text("Picking comments", order.PickingComments, input.PickingComments);
+        Text("Rep comments", order.RepComments, input.RepComments);
         if (order.HasPos != input.HasPos)
             changes.Add(input.HasPos ? "Added a POS board" : "Removed the POS board");
 
@@ -727,6 +733,7 @@ public class SalesOrdersController : ControllerBase
                 PoNumber = o.PoNumber,
                 Comments = o.Comments,
                 PickingComments = o.PickingComments,
+                RepComments = o.RepComments,
                 HasPos = o.HasPos,
                 OfficeNote = o.OfficeNote,
                 DateCreated = o.DateCreated,
@@ -812,6 +819,7 @@ public class SalesOrdersController : ControllerBase
                 PoNumber = d.PoNumber,
                 Comments = d.Comments,
                 PickingComments = d.PickingComments,
+                RepComments = d.RepComments,
                 HasPos = d.HasPos,
                 DateCreated = d.DateCreated ?? DateTime.MinValue,
                 DateApproved = d.DateCreated,
@@ -853,6 +861,7 @@ public class SalesOrderInput
     public string? PoNumber { get; set; }
     public string? Comments { get; set; }
     public string? PickingComments { get; set; }
+    public string? RepComments { get; set; } // the rep's note to the office
     public bool HasPos { get; set; }
     public int? CopiedFromId { get; set; } // "Copy as new order": noted in the new draft's history
     public List<OrderItemInput> Items { get; set; } = new();
@@ -877,6 +886,7 @@ public class SalesOrderRow
     public string? PoNumber { get; set; }
     public string? Comments { get; set; }
     public string? PickingComments { get; set; }
+    public string? RepComments { get; set; }
     public bool HasPos { get; set; }
     public string? OfficeNote { get; set; }
     public DateTime DateCreated { get; set; }

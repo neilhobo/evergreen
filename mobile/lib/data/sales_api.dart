@@ -57,6 +57,7 @@ class SalesApi {
       poNumber: o.poNumber,
       comments: o.comments,
       pickingComments: o.pickingComments,
+      repComments: o.repComments,
       hasPos: o.hasPos,
       items: o.items,
     ),

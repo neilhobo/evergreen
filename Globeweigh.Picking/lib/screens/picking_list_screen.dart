@@ -10,10 +10,12 @@ import '../models/pending_order.dart';
 import '../models/pick_item.dart';
 import '../models/pick_result.dart';
 import '../models/scanned_pallet.dart';
+import '../services/handheld_session.dart';
 import '../services/scanner.dart';
 import '../services/session.dart';
 import '../theme/app_colors.dart';
 import 'product_pallets_screen.dart';
+import 'scan_report_screen.dart';
 
 /// Picking List for a load — a thin rail of the load's orders on the left, and the
 /// selected order's product lines (pallet count each) beside it, plus picking progress
@@ -73,10 +75,19 @@ class _PickingListScreenState extends State<PickingListScreen> {
   // Scans arrive from the native DataWedge intent receiver (primary). A KeyboardListener
   // is kept as a fallback for devices/profiles that emit keystrokes; both route through
   // _handleScan, which drops an identical repeat within 800ms so the two can't double-fire.
-  StreamSubscription<String>? _scanSub;
+  StreamSubscription<ScanEvent>? _scanSub;
   String? _lastRaw;
   DateTime? _lastRawAt;
   bool _dialogOpen = false;
+
+  // Scans from a plug-in handheld scanner — see "Handheld scanning" below. Their record
+  // (tallies + the scans set aside) is the session; the queue holds scans not yet sent.
+  late final HandheldSession _hh = HandheldSession(widget.recordId);
+  final List<String> _hhQueue = [];
+  bool _hhDraining = false;
+  String? _hhLastRaw;
+  DateTime? _hhLastAt;
+  bool _reportOpen = false;
   // The per-product detail page is on top — it owns the scanner while open (scans there
   // remove a pallet from the pick rather than adding one).
   bool _detailOpen = false;
@@ -160,11 +171,23 @@ class _PickingListScreenState extends State<PickingListScreen> {
   void initState() {
     super.initState();
     _load();
-    _scanSub = Scanner.instance.scans.listen(_handleScan);
+    _scanSub = Scanner.instance.events.listen(_onScanEvent);
+    _hh.addListener(_onHandheldChanged);
+    // A handheld session survives the app restarting mid-load; pick its report back up.
+    _hh.restore().then((_) {
+      if (mounted && _hh.hasScans) Scanner.instance.keepAwake(true);
+    });
+  }
+
+  void _onHandheldChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    Scanner.instance.keepAwake(false);
+    _hh.removeListener(_onHandheldChanged);
+    _hh.dispose();
     _scanSub?.cancel();
     _scanFocus.dispose();
     _tick.dispose();
@@ -196,6 +219,371 @@ class _PickingListScreenState extends State<PickingListScreen> {
     }
 
     _processScan(text);
+  }
+
+  // ── Handheld scanning ──────────────────────────────────────────────────────────────
+  // A scan from a plug-in handheld means the operator may be across the yard, with the
+  // tablet out of sight on the forklift. So these scans never raise a pop-up and never
+  // wait on one: each is queued and sent against the order being picked — the same one
+  // order at a time as the built-in scanner, whichever order happens to be open on the
+  // screen — and anything that isn't a clean pick is set aside in the session's report
+  // for the operator to read when they come back. Moving to the next order is still done
+  // at the tablet: the report is where they check the order and complete it.
+  void _onScanEvent(ScanEvent e) {
+    if (e.isHandheld) {
+      _onHandheldScan(e.data);
+    } else {
+      _handleScan(e.data);
+    }
+  }
+
+  void _onHandheldScan(String raw, {bool count = true}) {
+    final text = raw.trim();
+    if (text.isEmpty) return;
+    // A double read of the same label a moment apart is one scan, not a duplicate pallet.
+    final now = DateTime.now();
+    if (count &&
+        _hhLastRaw == text &&
+        _hhLastAt != null &&
+        now.difference(_hhLastAt!) < const Duration(seconds: 3)) {
+      return;
+    }
+    _hhLastRaw = text;
+    _hhLastAt = now;
+
+    if (count) {
+      // The report is the current order's. If picking has moved on since the last scan
+      // (an order completed or reopened, here or on another tablet) it starts afresh.
+      if (_orders != null) _hh.beginOrder(_activeOrder()?.id);
+      final first = !_hh.hasScans;
+      _hh.countScan();
+      Scanner.instance.keepAwake(true);
+      // The report comes up by itself when the session starts, so it is already on the
+      // screen when the operator walks back — no glove has to find a button.
+      if (first) _openScanReport();
+    }
+    _hhQueue.add(text);
+    _drainHandheld();
+  }
+
+  // One scan at a time, in the order they were read — none is dropped while another is
+  // in flight.
+  Future<void> _drainHandheld() async {
+    if (_hhDraining) return;
+    _hhDraining = true;
+    try {
+      while (_hhQueue.isNotEmpty && mounted) {
+        await _processHandheld(_hhQueue.removeAt(0));
+      }
+    } finally {
+      _hhDraining = false;
+    }
+  }
+
+  Future<void> _processHandheld(String raw) async {
+    final prodCd = Scanner.field(raw, const ['ProdCd:', 'ERRORd:']);
+    final uniqueCode = Scanner.field(raw, const ['UniqueCode:']);
+    if (uniqueCode == null ||
+        uniqueCode.isEmpty ||
+        prodCd == null ||
+        prodCd.isEmpty) {
+      _handheldIssue(HandheldIssueKind.unreadable, raw, detail: raw);
+      return;
+    }
+    // The order being picked: the first unfinished one in loading order. Not the one
+    // open on the screen — nobody is there to have chosen it.
+    final order = _activeOrder();
+    if (order == null) {
+      final loaded = _orders != null;
+      _handheldIssue(
+        loaded ? HandheldIssueKind.orderComplete : HandheldIssueKind.notSent,
+        raw,
+        pallet: uniqueCode,
+        product: _productNameFor(prodCd),
+        detail: loaded ? null : 'the load had not finished opening',
+      );
+      return;
+    }
+    final PickResult r;
+    try {
+      r = await _api.pickPallet(
+        recordId: widget.recordId,
+        prodCode: prodCd,
+        uniqueCode: uniqueCode,
+        orderId: order.id,
+        userId: Session.userId,
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      _handheldIssue(
+        HandheldIssueKind.notSent,
+        raw,
+        pallet: uniqueCode,
+        product: _productNameFor(prodCd),
+        orderId: order.id,
+        detail: e.message,
+      );
+      return;
+    }
+    if (!mounted) return;
+
+    final pallet = r.palletId ?? uniqueCode;
+    final product = r.productDescription ?? _productNameFor(prodCd);
+    switch (r.status) {
+      case 'ok':
+        _applyResult(r, prodCd, uniqueCode, raw);
+        _hh.countPick();
+      case 'alreadyComplete':
+        _handheldIssue(
+          HandheldIssueKind.overPick,
+          raw,
+          pallet: pallet,
+          product: product,
+          orderId: order.id,
+          orderNo: r.orderNo ?? order.orderNo,
+          picked: r.pickedForLine,
+          target: r.targetForLine,
+        );
+      case 'duplicate':
+        _handheldIssue(
+          HandheldIssueKind.duplicate,
+          raw,
+          pallet: pallet,
+          product: product,
+          orderId: order.id,
+        );
+      case 'notOnLoad':
+        _handheldIssue(
+          HandheldIssueKind.notOnLoad,
+          raw,
+          pallet: pallet,
+          product: product ?? 'product code ${r.productCode ?? prodCd}',
+          orderId: order.id,
+        );
+      case 'notOnOrder':
+        // Right load, wrong order — say which order it does belong to, when we can tell.
+        _handheldIssue(
+          HandheldIssueKind.notOnOrder,
+          raw,
+          pallet: pallet,
+          product: product,
+          orderId: order.id,
+          orderNo: _otherOrderNoFor(prodCd, order.id),
+          detail: 'Order #${order.orderNo}',
+        );
+      case 'orderComplete':
+        if (r.orderId != null) _setOrderComplete(r.orderId!, true);
+        _handheldIssue(
+          HandheldIssueKind.orderComplete,
+          raw,
+          pallet: pallet,
+          product: product,
+          orderId: order.id,
+          orderNo: r.orderNo ?? order.orderNo,
+        );
+      default:
+        _handheldIssue(HandheldIssueKind.unreadable, raw, detail: raw);
+    }
+  }
+
+  // Another order on the load that has this product on it (for a "not on this order").
+  int? _otherOrderNoFor(String prodCd, int notOrderId) {
+    final want = _stripZeros(prodCd);
+    for (final r in _rows ?? const <PickItem>[]) {
+      if (r.orderId != notOrderId && _stripZeros(r.gtin) == want) {
+        return r.orderNo;
+      }
+    }
+    return null;
+  }
+
+  void _handheldIssue(
+    HandheldIssueKind kind,
+    String raw, {
+    String? pallet,
+    String? product,
+    int? orderId,
+    int? orderNo,
+    int picked = 0,
+    int target = 0,
+    String? detail,
+  }) {
+    _hh.addIssue(
+      kind: kind,
+      raw: raw,
+      pallet: pallet,
+      product: product,
+      orderId: orderId,
+      orderNo: orderNo,
+      picked: picked,
+      target: target,
+      detail: detail,
+    );
+    // The tablet still sounds off — it costs nothing and helps if they are in earshot.
+    Scanner.instance.playError();
+    // A new problem brings the report back up if it has been closed in the meantime.
+    _openScanReport();
+  }
+
+  // The product a label's code belongs to, when it is on this load — for naming a scan
+  // the server never got to judge.
+  String? _productNameFor(String prodCd) {
+    final want = _stripZeros(prodCd);
+    for (final r in _rows ?? const <PickItem>[]) {
+      if (_stripZeros(r.gtin) == want) return r.productDescription;
+    }
+    return null;
+  }
+
+  // The operator's "add it anyway" on an over-pick listed in the report: the same label
+  // again, this time allowed over the ordered count. Null when the pallet went on.
+  Future<String?> _addHandheldOverPick(HandheldIssue issue) async {
+    final prodCd = Scanner.field(issue.raw, const ['ProdCd:', 'ERRORd:']);
+    final uniqueCode = Scanner.field(issue.raw, const ['UniqueCode:']);
+    if (prodCd == null || uniqueCode == null) return 'Label not recognised';
+    // Onto the order it was scanned against — which may no longer be the one in progress.
+    final orderId = issue.orderId ?? _activeOrder()?.id;
+    if (orderId == null) return 'No order is open for picking';
+    try {
+      final r = await _api.pickPallet(
+        recordId: widget.recordId,
+        prodCode: prodCd,
+        uniqueCode: uniqueCode,
+        orderId: orderId,
+        userId: Session.userId,
+        allowOverPick: true,
+      );
+      if (!mounted) return null;
+      if (r.isOk) {
+        _applyResult(r, prodCd, uniqueCode, issue.raw);
+        _hh.countPick();
+        _hh.resolve(issue, 'Added to order #${r.orderNo ?? ''}');
+        return null;
+      }
+      return switch (r.status) {
+        'duplicate' => 'This pallet is already on the load',
+        'orderComplete' => 'That order has been completed — reopen it first',
+        'notOnLoad' => 'That product is no longer on this load',
+        'notOnOrder' => 'That product is no longer on the order',
+        _ => 'Not added (${r.status})',
+      };
+    } on ApiException catch (e) {
+      return e.message;
+    }
+  }
+
+  // "Send again" on a scan that never reached the server: back through the queue, without
+  // counting it as a new scan. Whatever the server now says replaces the old entry.
+  void _retryHandheld(HandheldIssue issue) {
+    _hh.resolve(issue, 'Sent again');
+    _onHandheldScan(issue.raw, count: false);
+  }
+
+  void _openScanReport() {
+    if (_reportOpen || !mounted) return;
+    _reportOpen = true;
+    Navigator.of(context)
+        .push(
+          MaterialPageRoute(
+            builder: (_) => ScanReportScreen(
+              session: _hh,
+              order: _reportOrder,
+              onAddOverPick: _addHandheldOverPick,
+              onRetry: _retryHandheld,
+              onCompleteOrder: _completeFromReport,
+            ),
+          ),
+        )
+        .then((_) {
+          _reportOpen = false;
+          _focusScanner();
+        });
+  }
+
+  // The order being picked, as the report shows it: its lines with their current counts.
+  // Null once every order on the load is completed.
+  ReportOrder? _reportOrder() {
+    final order = _activeOrder();
+    if (order == null) return null;
+    final orders = _orders ?? const <PendingOrder>[];
+    return ReportOrder(
+      id: order.id,
+      orderNo: order.orderNo,
+      loadLabel: 'Load ${widget.recordId}',
+      customer: order.customerName,
+      position: orders.indexWhere((o) => o.id == order.id) + 1,
+      orderCount: orders.length,
+      lines: [
+        for (final r in _rowsOf(order.id))
+          if (r.productId != 0)
+            ReportLine(
+              name: r.productDescription ?? 'Product ${r.productId}',
+              size: r.size,
+              picked: _pickedFor(r),
+              target: r.palletCount,
+            ),
+      ],
+    );
+  }
+
+  // "Complete order" on the report: the same confirmation and the same server call as on
+  // the picking screen, asked over the report. Once it is done the next order in loading
+  // order becomes the one being picked — on the screen too, so the two agree.
+  void _completeFromReport(BuildContext reportContext) {
+    final order = _activeOrder();
+    if (order == null) return;
+    _confirmComplete(forOrder: order, on: reportContext, advance: true);
+  }
+
+  // Shown above the working area once the handheld has been used on this load: the
+  // session's tallies, and the way back into the report.
+  Widget _handheldBanner() {
+    final open = _hh.openIssues;
+    final summary = [
+      '${_hh.scans} scan${_hh.scans == 1 ? '' : 's'}',
+      '${_hh.picked} picked',
+      if (open > 0) '$open need${open == 1 ? 's' : ''} attention',
+    ].join('  ·  ');
+    return Material(
+      color: open > 0 ? const Color(0xFF92400E) : AppColors.navy,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: _openScanReport,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
+            children: [
+              const Icon(Icons.barcode_reader, color: Colors.white, size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Handheld scanning  ·  $summary',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              const Text(
+                'View report',
+                style: TextStyle(
+                  fontFamily: 'Poppins',
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                ),
+              ),
+              const Icon(Icons.chevron_right, color: Colors.white),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _load() async {
@@ -566,7 +954,8 @@ class _PickingListScreenState extends State<PickingListScreen> {
   // pallet is recorded and the line reads over its ordered count.
   void _showOverPickDialog(PickResult r, PickItem? line, String raw) {
     _showOverPickConfirm(
-      product: r.productDescription ?? line?.productDescription ?? 'This product',
+      product:
+          r.productDescription ?? line?.productDescription ?? 'This product',
       picked: line != null ? _pickedFor(line) : r.pickedForLine,
       target: line?.palletCount ?? r.targetForLine,
       orderNo: r.orderNo ?? line?.orderNo,
@@ -719,21 +1108,33 @@ class _PickingListScreenState extends State<PickingListScreen> {
           onKeyEvent: _onKey,
           child: Padding(
             padding: const EdgeInsets.all(12),
-            // The order rail stays live down the left; everything right of it is one
-            // region, so a completed order is covered by a single overlay.
-            child: Row(
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                SizedBox(width: _railWidth, child: _orderRail()),
-                const SizedBox(width: 12),
+                // Only once the handheld has been used on this load.
+                if (_hh.hasScans) ...[
+                  _handheldBanner(),
+                  const SizedBox(height: 10),
+                ],
                 Expanded(
-                  child: Stack(
+                  // The order rail stays live down the left; everything right of it is
+                  // one region, so a completed order is covered by a single overlay.
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Positioned.fill(child: _workArea()),
-                      // A finished order: cover its items, comments and scan panel —
-                      // the whole working area — leaving the rail to move on with.
-                      if (_selectedOrderComplete())
-                        Positioned.fill(child: _completedOverlay()),
+                      SizedBox(width: _railWidth, child: _orderRail()),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Stack(
+                          children: [
+                            Positioned.fill(child: _workArea()),
+                            // A finished order: cover its items, comments and scan panel —
+                            // the whole working area — leaving the rail to move on with.
+                            if (_selectedOrderComplete())
+                              Positioned.fill(child: _completedOverlay()),
+                          ],
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -889,8 +1290,12 @@ class _PickingListScreenState extends State<PickingListScreen> {
     // own total would disagree with everything under it. Before an order is chosen there
     // is nothing else to show, so the load's figures stand in.
     final selected = _selectedOrder();
-    final target = selected == null ? _totalTarget() : _orderTarget(selected.id);
-    final picked = selected == null ? _totalPicked() : _orderPicked(selected.id);
+    final target = selected == null
+        ? _totalTarget()
+        : _orderTarget(selected.id);
+    final picked = selected == null
+        ? _totalPicked()
+        : _orderPicked(selected.id);
     // Over-picked lines can push this past 1 — the bar is a bar, so cap it there.
     final pct = target > 0 ? (picked / target).clamp(0.0, 1.0) : 0.0;
     final done = target > 0 && picked >= target;
@@ -905,50 +1310,48 @@ class _PickingListScreenState extends State<PickingListScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 8, 14),
-                child: Column(
+            padding: const EdgeInsets.fromLTRB(16, 10, 8, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Refresh lives on the title row now the app bar is gone (Back sits at
+                // the top of the order rail, the screen's true top-left).
+                Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Refresh lives on the title row now the app bar is gone (Back sits at
-                    // the top of the order rail, the screen's true top-left).
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                    Expanded(child: _headerLines(picked, target, pct, done)),
+                    const SizedBox(width: 6),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        Expanded(
-                          child: _headerLines(picked, target, pct, done),
+                        _headerButton(
+                          icon: Icons.refresh,
+                          tooltip: 'Refresh',
+                          onPressed: _loading ? null : _load,
                         ),
-                        const SizedBox(width: 6),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            _headerButton(
-                              icon: Icons.refresh,
-                              tooltip: 'Refresh',
-                              onPressed: _loading ? null : _load,
-                            ),
-                            // Dev-only: pick a pallet without a scanner to hand.
-                            if (kDebugMode) _autoPickButton(),
-                          ],
-                        ),
+                        // Dev-only: pick a pallet without a scanner to hand.
+                        if (kDebugMode) _autoPickButton(),
                       ],
                     ),
-                    if (_rows != null) ...[
-                      const SizedBox(height: 10),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(6),
-                        child: LinearProgressIndicator(
-                          value: pct,
-                          minHeight: 8,
-                          backgroundColor: AppColors.borderLight,
-                          valueColor: AlwaysStoppedAnimation(
-                            done ? _green : AppColors.primary,
-                          ),
-                        ),
-                      ),
-                    ],
                   ],
                 ),
-              ),
+                if (_rows != null) ...[
+                  const SizedBox(height: 10),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: LinearProgressIndicator(
+                      value: pct,
+                      minHeight: 8,
+                      backgroundColor: AppColors.borderLight,
+                      valueColor: AlwaysStoppedAnimation(
+                        done ? _green : AppColors.primary,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
           const Divider(height: 1),
           Expanded(child: _body()),
         ],
@@ -1150,7 +1553,10 @@ class _PickingListScreenState extends State<PickingListScreen> {
     }
     // The first line still short of its count; failing that the first line of the order,
     // so a press on a full order over-picks the first item just as scanning it would.
-    final line = rows.firstWhere((r) => !_isComplete(r), orElse: () => rows.first);
+    final line = rows.firstWhere(
+      (r) => !_isComplete(r),
+      orElse: () => rows.first,
+    );
 
     setState(() => _autoPicking = true);
     try {
@@ -1645,16 +2051,13 @@ class _PickingListScreenState extends State<PickingListScreen> {
     return Padding(
       padding: EdgeInsets.all(vertical ? 20 : 16),
       child: vertical
-          ? Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                icon,
-                const SizedBox(height: 18),
-                titleText,
-                const SizedBox(height: 6),
-                subText,
-              ],
-            )
+          ? _fitPanel([
+              icon,
+              const SizedBox(height: 18),
+              titleText,
+              const SizedBox(height: 6),
+              subText,
+            ])
           : Row(
               children: [
                 icon,
@@ -1671,50 +2074,64 @@ class _PickingListScreenState extends State<PickingListScreen> {
     );
   }
 
+  // The scan panel's stacked content, centred — and scaled down as one piece when the
+  // panel is shorter than the content wants (the handheld banner above the working area
+  // takes some of its height), rather than spilling out of the bottom.
+  Widget _fitPanel(List<Widget> children) {
+    return LayoutBuilder(
+      builder: (context, box) => Center(
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: SizedBox(
+            width: box.maxWidth,
+            child: Column(mainAxisSize: MainAxisSize.min, children: children),
+          ),
+        ),
+      ),
+    );
+  }
+
   // Full-height variant for the landscape right column — content stacked and centred.
   Widget _scanPromptVertical() {
     return Padding(
       padding: const EdgeInsets.all(20),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Container(
-            width: 84,
-            height: 84,
-            decoration: BoxDecoration(
-              color: AppColors.primary.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(22),
-            ),
-            child: const Icon(
-              Icons.qr_code_scanner,
-              color: AppColors.primary,
-              size: 44,
-            ),
+      child: _fitPanel([
+        Container(
+          width: 84,
+          height: 84,
+          decoration: BoxDecoration(
+            color: AppColors.primary.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(22),
           ),
-          const SizedBox(height: 18),
-          const Text(
-            'Scan a pallet',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontFamily: 'Poppins',
-              fontSize: 19,
-              fontWeight: FontWeight.w700,
-              color: AppColors.textDark,
-            ),
+          child: const Icon(
+            Icons.qr_code_scanner,
+            color: AppColors.primary,
+            size: 44,
           ),
-          const SizedBox(height: 6),
-          const Text(
-            'Scan a pallet barcode to pick it',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontFamily: 'Poppins',
-              fontSize: 14,
-              fontWeight: FontWeight.w500,
-              color: AppColors.textLight,
-            ),
+        ),
+        const SizedBox(height: 18),
+        const Text(
+          'Scan a pallet',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontFamily: 'Poppins',
+            fontSize: 19,
+            fontWeight: FontWeight.w700,
+            color: AppColors.textDark,
           ),
-        ],
-      ),
+        ),
+        const SizedBox(height: 6),
+        const Text(
+          'Scan a pallet barcode to pick it',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontFamily: 'Poppins',
+            fontSize: 14,
+            fontWeight: FontWeight.w500,
+            color: AppColors.textLight,
+          ),
+        ),
+      ]),
     );
   }
 
@@ -1724,60 +2141,57 @@ class _PickingListScreenState extends State<PickingListScreen> {
     final icon = ok ? Icons.check_circle : Icons.error;
     return Padding(
       padding: const EdgeInsets.all(20),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(icon, color: color, size: 72),
-          const SizedBox(height: 16),
+      child: _fitPanel([
+        Icon(icon, color: color, size: 72),
+        const SizedBox(height: 16),
+        Text(
+          _statusTitle ?? '',
+          textAlign: TextAlign.center,
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontFamily: 'Poppins',
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
+            color: ok ? AppColors.textDark : color,
+            height: 1.25,
+          ),
+        ),
+        if (_statusSub != null) ...[
+          const SizedBox(height: 6),
           Text(
-            _statusTitle ?? '',
+            _statusSub!,
             textAlign: TextAlign.center,
-            maxLines: 3,
+            maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
+            style: const TextStyle(
               fontFamily: 'Poppins',
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-              color: ok ? AppColors.textDark : color,
-              height: 1.25,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w500,
+              color: AppColors.textLight,
             ),
           ),
-          if (_statusSub != null) ...[
-            const SizedBox(height: 6),
-            Text(
-              _statusSub!,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
+        ],
+        if (ok && _statusLine != null) ...[
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+            decoration: BoxDecoration(
+              color: _green.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text(
+              '${_pickedFor(_statusLine!)} / ${_statusLine!.palletCount}',
               style: const TextStyle(
                 fontFamily: 'Poppins',
-                fontSize: 13.5,
-                fontWeight: FontWeight.w500,
-                color: AppColors.textLight,
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                color: _green,
               ),
             ),
-          ],
-          if (ok && _statusLine != null) ...[
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-              decoration: BoxDecoration(
-                color: _green.withValues(alpha: 0.10),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(
-                '${_pickedFor(_statusLine!)} / ${_statusLine!.palletCount}',
-                style: const TextStyle(
-                  fontFamily: 'Poppins',
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                  color: _green,
-                ),
-              ),
-            ),
-          ],
+          ),
         ],
-      ),
+      ]),
     );
   }
 
@@ -1947,7 +2361,10 @@ class _PickingListScreenState extends State<PickingListScreen> {
           title: const Text(
             'Unpick the POS board?',
             textAlign: TextAlign.center,
-            style: TextStyle(fontFamily: 'Poppins', fontWeight: FontWeight.w700),
+            style: TextStyle(
+              fontFamily: 'Poppins',
+              fontWeight: FontWeight.w700,
+            ),
           ),
           actions: [
             TextButton(
@@ -2010,7 +2427,9 @@ class _PickingListScreenState extends State<PickingListScreen> {
         _setStatus(_ScanStatus.error, 'POS board not updated', r.status, null);
       }
     } on ApiException catch (e) {
-      if (mounted) _setStatus(_ScanStatus.error, 'POS board not updated', e.message, null);
+      if (mounted) {
+        _setStatus(_ScanStatus.error, 'POS board not updated', e.message, null);
+      }
     } finally {
       _busy = false;
       _focusScanner();
@@ -2106,7 +2525,8 @@ class _PickingListScreenState extends State<PickingListScreen> {
           }
           _status = _ScanStatus.ok;
           _statusTitle = line.productDescription;
-          _statusSub = 'Marked as picked  ·  ${line.quantity} m³  ·  density ${density.toStringAsFixed(2)}';
+          _statusSub =
+              'Marked as picked  ·  ${line.quantity} m³  ·  density ${density.toStringAsFixed(2)}';
           _statusLine = line;
         });
         HapticFeedback.selectionClick();
@@ -2206,8 +2626,12 @@ class _PickingListScreenState extends State<PickingListScreen> {
   // End the order. Every order is finished by hand, so this is the ordinary last step
   // when everything is on — and the way out when it isn't, with the shortfall flagged for
   // reporting. Either way it is confirmed first, because it closes the order to pallets.
-  void _confirmComplete() {
-    final order = _selectedOrder();
+  void _confirmComplete({
+    PendingOrder? forOrder,
+    BuildContext? on,
+    bool advance = false,
+  }) {
+    final order = forOrder ?? _selectedOrder();
     if (order == null) return;
     final picked = _orderPicked(order.id);
     final target = _orderTarget(order.id);
@@ -2215,7 +2639,7 @@ class _PickingListScreenState extends State<PickingListScreen> {
     final full = remaining <= 0;
     _dialogOpen = true;
     showDialog<void>(
-      context: context,
+      context: on ?? context,
       builder: (ctx) => AlertDialog(
         icon: Icon(
           full ? Icons.check_circle_outline : Icons.flag_outlined,
@@ -2252,7 +2676,7 @@ class _PickingListScreenState extends State<PickingListScreen> {
           FilledButton(
             onPressed: () {
               Navigator.of(ctx).pop();
-              _completeOrder(order, early: !full);
+              _completeOrder(order, early: !full, advance: advance);
             },
             style: FilledButton.styleFrom(
               backgroundColor: full ? _green : AppColors.warning,
@@ -2264,7 +2688,13 @@ class _PickingListScreenState extends State<PickingListScreen> {
     ).then((_) => _dialogOpen = false);
   }
 
-  Future<void> _completeOrder(PendingOrder order, {required bool early}) async {
+  // [advance] also opens the next order in loading order (the report's Complete order
+  // does this: the handheld is already picking onto it, so the screen should show it).
+  Future<void> _completeOrder(
+    PendingOrder order, {
+    required bool early,
+    bool advance = false,
+  }) async {
     if (_busy) return;
     _busy = true;
     try {
@@ -2282,7 +2712,13 @@ class _PickingListScreenState extends State<PickingListScreen> {
             ? 'Completed early — select the next order'
             : 'Select the next order to carry on';
         _statusLine = null;
+        final next = advance ? _activeOrder() : null;
+        if (next != null) _selectedOrderId = next.id;
       });
+      // The report shows the order being picked: clear the finished order's scans out
+      // of it and let it move on with us.
+      _hh.beginOrder(_activeOrder()?.id);
+      _hh.refresh();
       HapticFeedback.selectionClick();
     } on ApiException catch (e) {
       if (mounted) {
@@ -2436,15 +2872,15 @@ class _PickingListScreenState extends State<PickingListScreen> {
   // One column of the no-scan chooser: its lines top to bottom with hairlines between,
   // sized to its content (the two-column layout scrolls as a whole if it ever must).
   Widget _noScanColumn(BuildContext ctx, List<PickItem> items) => Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (var i = 0; i < items.length; i++) ...[
-            if (i > 0) const Divider(height: 1),
-            _noScanTile(ctx, items[i]),
-          ],
-        ],
-      );
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      for (var i = 0; i < items.length; i++) ...[
+        if (i > 0) const Divider(height: 1),
+        _noScanTile(ctx, items[i]),
+      ],
+    ],
+  );
 
   // A product line in the no-scan chooser: description and progress, with a full line
   // flagged amber (choosing one asks about the over-pick first — see _openNoScanPicker).
@@ -2516,7 +2952,7 @@ class _PickingListScreenState extends State<PickingListScreen> {
         });
         HapticFeedback.selectionClick();
         _tick.value++;
-        } else if (r.status == 'orderComplete') {
+      } else if (r.status == 'orderComplete') {
         _setOrderComplete(line.orderId, true);
         _setStatus(
           _ScanStatus.orderComplete,
@@ -2759,7 +3195,11 @@ class _PickRow extends StatelessWidget {
               child: complete
                   ? Icon(Icons.check, color: completeColor, size: 24)
                   : item.isTapToPick
-                  ? const Icon(Icons.check_circle_outline, color: AppColors.primary, size: 24)
+                  ? const Icon(
+                      Icons.check_circle_outline,
+                      color: AppColors.primary,
+                      size: 24,
+                    )
                   : Text(
                       '$target',
                       style: const TextStyle(
@@ -2902,17 +3342,24 @@ class _DensityDialogState extends State<_DensityDialog> {
               '${widget.line.productDescription ?? 'This line'}  ·  ${widget.line.quantity} m³\n'
               'Saving the density marks the line as picked.',
               textAlign: TextAlign.center,
-              style: const TextStyle(fontFamily: 'Poppins', color: AppColors.textLight),
+              style: const TextStyle(
+                fontFamily: 'Poppins',
+                color: AppColors.textLight,
+              ),
             ),
             const SizedBox(height: 16),
             TextField(
               controller: _ctrl,
               autofocus: true,
               textAlign: TextAlign.center,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
               // Digits with at most 2 decimals.
               inputFormatters: [
-                FilteringTextInputFormatter.allow(RegExp(r'^\d{0,7}(\.\d{0,2})?')),
+                FilteringTextInputFormatter.allow(
+                  RegExp(r'^\d{0,7}(\.\d{0,2})?'),
+                ),
               ],
               textInputAction: TextInputAction.done,
               style: const TextStyle(
@@ -2938,7 +3385,9 @@ class _DensityDialogState extends State<_DensityDialog> {
         ),
         FilledButton(
           onPressed: _value == null ? null : _save,
-          style: FilledButton.styleFrom(backgroundColor: const Color(0xFF16A34A)),
+          style: FilledButton.styleFrom(
+            backgroundColor: const Color(0xFF16A34A),
+          ),
           child: const Text('Save'),
         ),
       ],

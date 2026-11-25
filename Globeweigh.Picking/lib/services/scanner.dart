@@ -2,26 +2,48 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
-/// Receives barcode scans from the native DataWedge intent receiver (MainActivity)
-/// and exposes them as a broadcast stream. DataWedge is auto-provisioned on the
-/// native side, so no per-device setup is needed.
+/// Where a scan came from. The tablet's built-in scanner means the picker is standing at
+/// the screen; a plug-in handheld (a USB/Bluetooth keyboard-wedge scanner) means they may
+/// be across the yard, unable to see it.
+enum ScanSource { integrated, handheld }
+
+class ScanEvent {
+  final String data;
+  final ScanSource source;
+  const ScanEvent(this.data, this.source);
+
+  bool get isHandheld => source == ScanSource.handheld;
+}
+
+/// Receives barcode scans from the native side (MainActivity) and exposes them as a
+/// broadcast stream: the built-in scanner via the DataWedge intent receiver, a plug-in
+/// handheld via HidScanner. DataWedge is auto-provisioned on the native side, so no
+/// per-device setup is needed.
 class Scanner {
   Scanner._() {
     _channel.setMethodCallHandler((call) async {
-      if (call.method == 'onScan') {
-        final data = call.arguments as String?;
-        if (data != null && data.isNotEmpty) _controller.add(data);
-      }
+      final source = switch (call.method) {
+        'onScan' => ScanSource.integrated,
+        'onHandheldScan' => ScanSource.handheld,
+        _ => null,
+      };
+      if (source == null) return;
+      final data = call.arguments as String?;
+      if (data != null && data.isNotEmpty) _controller.add(ScanEvent(data, source));
     });
   }
 
   static final Scanner instance = Scanner._();
 
   static const MethodChannel _channel = MethodChannel('globeweigh/scanner');
-  final StreamController<String> _controller = StreamController<String>.broadcast();
+  final StreamController<ScanEvent> _controller =
+      StreamController<ScanEvent>.broadcast();
 
-  /// Raw decoded scan strings (e.g. "ProdCd:…Weight:… kgUniqueCode:…").
-  Stream<String> get scans => _controller.stream;
+  /// Every scan, tagged with the scanner it came from.
+  Stream<ScanEvent> get events => _controller.stream;
+
+  /// Raw decoded scan strings (e.g. "ProdCd:…Weight:… kgUniqueCode:…"), whatever the source.
+  Stream<String> get scans => _controller.stream.map((e) => e.data);
 
   /// All labelled fields a pallet barcode can carry.
   static const _fields = ['ProdCd:', 'ERRORd:', 'Weight:', 'UniqueCode:'];
@@ -55,5 +77,13 @@ class Scanner {
       // best-effort
     }
   }
-}
 
+  /// Holds the screen on (or lets it sleep again) — used while a handheld session runs.
+  Future<void> keepAwake(bool on) async {
+    try {
+      await _channel.invokeMethod('keepAwake', on);
+    } catch (_) {
+      // best-effort
+    }
+  }
+}

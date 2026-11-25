@@ -292,6 +292,7 @@ export default function MyOrdersPage(_props: { user: AdminUserDto }) {
         poNumber: `DEV-${1000 + rand(9000)}`,
         comments: "Dev quick-add",
         pickingComments: null,
+        repComments: null,
         hasPos: false,
         items,
       });
@@ -313,6 +314,7 @@ export default function MyOrdersPage(_props: { user: AdminUserDto }) {
         poNumber: null,
         comments: o.comments,
         pickingComments: o.pickingComments,
+        repComments: o.repComments,
         hasPos: o.hasPos,
         copiedFromId: o.id,
         items: o.items,
@@ -588,8 +590,14 @@ export default function MyOrdersPage(_props: { user: AdminUserDto }) {
                       />
                     </div>
 
-                    {(selected.comments || selected.pickingComments) && (
+                    {(selected.comments || selected.pickingComments || selected.repComments) && (
                       <div className="mo-sec mo-comments">
+                        {selected.repComments && (
+                          <div>
+                            <h4 className="mo-sec-title">Rep comments</h4>
+                            <p>{selected.repComments}</p>
+                          </div>
+                        )}
                         {selected.comments && (
                           <div>
                             <h4 className="mo-sec-title">Delivery note comments</h4>

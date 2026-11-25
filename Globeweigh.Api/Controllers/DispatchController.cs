@@ -243,6 +243,7 @@ public class DispatchController : ControllerBase
             orderNoEditable = await IsOrderNoEditable(order, ct),
             comments = order.Comments,
             pickingComments = order.PickingComments,
+            repComments = order.RepComments,
             hasPos = order.HasPos,
             addressId = order.AddressId,
             salesRepId = order.SalesRepId,
@@ -1472,6 +1473,7 @@ public class DispatchController : ControllerBase
             PoNumber = input.PoNumber,
             Comments = input.Comments,
             PickingComments = input.PickingComments,
+            RepComments = string.IsNullOrWhiteSpace(input.RepComments) ? null : input.RepComments.Trim(),
             HasPos = input.HasPos,
             SalesRepId = input.SalesRepId is > 0 ? input.SalesRepId : null,
             VehicleReg = input.VehicleReg,
@@ -2325,6 +2327,9 @@ public class OrderInput
     public string? PoNumber { get; set; }
     public string? Comments { get; set; } // delivery-note comments
     public string? PickingComments { get; set; }
+    // The rep's note to the office. Only read when the order is made (Add Order, or approving
+    // one from sales); an edit of an open order leaves it as it is.
+    public string? RepComments { get; set; }
     public bool HasPos { get; set; } // a POS board goes with the order (not a product line)
     public int? SalesRepId { get; set; } // null = no rep; ignored for an order approved from sales
     public string? VehicleReg { get; set; }

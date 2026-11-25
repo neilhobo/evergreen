@@ -84,6 +84,7 @@ class SalesOrder {
   final String? poNumber;
   final String? comments;
   final String? pickingComments;
+  final String? repComments;
   final bool hasPos;
   final String? officeNote;
   final DateTime dateCreated;
@@ -112,6 +113,7 @@ class SalesOrder {
     this.poNumber,
     this.comments,
     this.pickingComments,
+    this.repComments,
     this.hasPos = false,
     this.officeNote,
     required this.dateCreated,
@@ -143,6 +145,7 @@ class SalesOrder {
     poNumber: j['poNumber'] as String?,
     comments: j['comments'] as String?,
     pickingComments: j['pickingComments'] as String?,
+    repComments: j['repComments'] as String?,
     hasPos: j['hasPos'] as bool? ?? false,
     officeNote: j['officeNote'] as String?,
     dateCreated: _date(j['dateCreated']) ?? DateTime.now(),
@@ -191,6 +194,7 @@ class SalesOrderInput {
   final String? poNumber;
   final String? comments;
   final String? pickingComments;
+  final String? repComments;
   final bool hasPos;
   final int? copiedFromId;
   final List<OrderItem> items;
@@ -202,6 +206,7 @@ class SalesOrderInput {
     this.poNumber,
     this.comments,
     this.pickingComments,
+    this.repComments,
     this.hasPos = false,
     this.copiedFromId,
     this.items = const [],
@@ -217,6 +222,7 @@ class SalesOrderInput {
     'poNumber': poNumber,
     'comments': comments,
     'pickingComments': pickingComments,
+    'repComments': repComments,
     'hasPos': hasPos,
     'copiedFromId': ?copiedFromId,
     'items': items.map((i) => i.toJson()).toList(),

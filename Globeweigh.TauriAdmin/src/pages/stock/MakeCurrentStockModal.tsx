@@ -1,12 +1,10 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Modal from "../../components/Modal";
 import { messageDialog } from "../../components/confirmDialog";
 import { fmtDateTime } from "../../format";
 import {
   MakeCurrentResult,
-  StockLocationCounts,
   StockTake,
-  getStockLocationCounts,
   makeCurrentStock,
 } from "../../api/stock";
 
@@ -19,18 +17,8 @@ interface Props {
 // a confirm button, a progress spinner while the API applies it, then the outcome.
 export default function MakeCurrentStockModal({ take, onClose }: Props) {
   const [phase, setPhase] = useState<"summary" | "applying" | "done">("summary");
-  const [counts, setCounts] = useState<StockLocationCounts | null>(null);
   const [result, setResult] = useState<MakeCurrentResult | null>(null);
 
-  useEffect(() => {
-    getStockLocationCounts()
-      .then(setCounts)
-      .catch(() => setCounts(null));
-  }, []);
-
-  // Standing counts of the OTHER locations — they remain in effect alongside this take.
-  const others = (counts?.locations ?? []).filter((l) => l.id !== take.locationId && l.palletCount > 0);
-  const othersTotal = others.reduce((s, l) => s + l.palletCount, 0);
   const fmt = (n: number) => n.toLocaleString();
 
   async function apply() {
@@ -104,23 +92,14 @@ export default function MakeCurrentStockModal({ take, onClose }: Props) {
           {row("Location", take.locationName ?? "—")}
           {row("Counted", `${fmt(take.productCount)} products, ${fmt(take.palletCount)} pallets`)}
           {row("Taken", fmtDateTime(take.dateCreated))}
-          {others.length > 0 && (
-            <>
-              <div style={{ borderTop: "1px solid var(--border)", margin: "6px 0" }} />
-              <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                Standing counts at other locations (kept in stock):
-              </span>
-              {others.map((l) => row(l.name ?? "?", `${fmt(l.palletCount)} pallets`))}
-            </>
-          )}
-          <div style={{ borderTop: "1px solid var(--border)", margin: "6px 0" }} />
-          {row("Total staying in stock", `${fmt(take.palletCount + othersTotal)} pallets`)}
           <p style={{ fontSize: 12, color: "var(--text-secondary)", margin: "8px 0 0", lineHeight: 1.5 }}>
-            For each counted product the <strong>newest</strong> pallets up to the counted quantity stay in
-            stock — pallets previously marked out are brought back if the counts now cover them. Every
-            other pallet on the system is marked <strong>out of stock</strong> (method: Stock Take). If a
-            counted quantity exceeds the pallets recorded on the system, placeholder pallet records are
-            created so the stock reconciles.
+            Only the <strong>{fmt(take.productCount)} products on this take</strong> are set. For each one the{" "}
+            <strong>newest</strong> pallets up to the counted quantity (plus what other locations hold of it) stay in
+            stock, pallets previously marked out are brought back if the count now covers them, and its older
+            pallets are marked <strong>out of stock</strong> (method: Stock Take). A product entered as 0 is cleared
+            at this location. Products that are <strong>not on the take are left exactly as they are</strong>. If a
+            counted quantity exceeds the pallets recorded on the system, placeholder pallet records are created so
+            the stock reconciles.
           </p>
         </div>
       )}

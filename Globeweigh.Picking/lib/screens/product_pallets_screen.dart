@@ -64,7 +64,13 @@ class _ProductPalletsScreenState extends State<ProductPalletsScreen> {
   @override
   void initState() {
     super.initState();
-    _scanSub = Scanner.instance.scans.listen(_handleScan);
+    // Built-in scanner only. A scan on this page REMOVES a pallet, which is a thing to do
+    // standing at the screen — a handheld scan from across the yard is a pick, and the
+    // picking list underneath takes it as one.
+    _scanSub = Scanner.instance.events
+        .where((e) => !e.isHandheld)
+        .map((e) => e.data)
+        .listen(_handleScan);
   }
 
   @override

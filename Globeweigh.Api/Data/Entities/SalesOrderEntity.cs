@@ -22,6 +22,7 @@ public class SalesOrderEntity
     public string? PoNumber { get; set; }
     public string? Comments { get; set; } // prints on the delivery note
     public string? PickingComments { get; set; }
+    public string? RepComments { get; set; } // the rep's note to the office (Migrations/AddSalesRepComments.sql)
     public bool HasPos { get; set; }
     public string? OfficeNote { get; set; } // why the office returned it
     public int? DispatchOrderId { get; set; }

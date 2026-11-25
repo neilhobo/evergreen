@@ -17,6 +17,10 @@ public class StockTake
     // item counts FromLocationId -> LocationId; they never get DateMadeCurrentStock.
     public bool IsTransfer { get; set; }
     public int? FromLocationId { get; set; }
+    // How a made-current take counts (see Migrations/AddStockTakeIsPartial.sql): true = it
+    // set only the products listed on it; false = a legacy full snapshot of its location,
+    // where a product not on the take had no stock there. Stamped true by Make Current.
+    public bool IsPartial { get; set; }
     public DateTime DateCreated { get; set; }
     public DateTime? DateCompleted { get; set; }
     public DateTime? DateMadeCurrentStock { get; set; }

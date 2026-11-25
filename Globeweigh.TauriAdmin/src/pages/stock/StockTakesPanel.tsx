@@ -3,36 +3,58 @@ import DataTable, { Column } from "../../components/DataTable";
 import { confirmDialog, messageDialog } from "../../components/confirmDialog";
 import { fmtDateTime } from "../../format";
 import {
+  BagEntry,
+  BagEntryItem,
   StockTake,
   StockTakeItem,
+  deleteBagEntry,
   deleteStockTake,
+  getBagEntries,
+  getBagEntry,
   getStockTake,
   getStockTakes,
+  makeBagTakeCurrent,
 } from "../../api/stock";
 import StockTakeEditModal from "./StockTakeEditModal";
 import MakeCurrentStockModal from "./MakeCurrentStockModal";
 import NewTransferModal from "./NewTransferModal";
 import AddManualStockModal from "./AddManualStockModal";
+import BagEntryModal from "./BagEntryModal";
+
+// One grid for everything entered against stock: pallet stock takes and transfers
+// (dbo.StockTake) and bag stock takes and bag deliveries (dbo.BagStockEntry). The two
+// number separately, so bag entries show as B1, B2…
+type Row =
+  | { kind: "pallet"; key: string; date: string; take: StockTake }
+  | { kind: "bag"; key: string; date: string; entry: BagEntry };
 
 // Stock Takes — one row per take (counts entered per product, no pallet identity),
 // master/detail like Completed Orders: selecting a take shows its items on the right.
 // New/Edit open a draft editor; nothing is stored until it's saved there.
 export default function StockTakesPanel() {
-  const [rows, setRows] = useState<StockTake[]>([]);
-  const [selected, setSelected] = useState<StockTake | null>(null);
+  const [rows, setRows] = useState<Row[]>([]);
+  const [selected, setSelected] = useState<Row | null>(null);
   const [items, setItems] = useState<StockTakeItem[]>([]);
+  const [bagItems, setBagItems] = useState<BagEntryItem[]>([]);
   const [loading, setLoading] = useState(false);
   // null = closed; { existing: null } = new take; { existing: row } = edit.
   const [editModal, setEditModal] = useState<{ existing: StockTake | null } | null>(null);
+  const [bagModal, setBagModal] = useState<{ mode: "take" | "received"; existing: BagEntry | null } | null>(null);
   const [transferOpen, setTransferOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
 
   async function refresh() {
     setLoading(true);
     try {
-      setRows(await getStockTakes());
+      const [takes, bagEntries] = await Promise.all([getStockTakes(), getBagEntries()]);
+      const merged: Row[] = [
+        ...takes.map((t): Row => ({ kind: "pallet", key: `p${t.id}`, date: t.dateCreated, take: t })),
+        ...bagEntries.map((e): Row => ({ kind: "bag", key: `b${e.id}`, date: e.dateCreated, entry: e })),
+      ].sort((a, b) => b.date.localeCompare(a.date));
+      setRows(merged);
       setSelected(null);
       setItems([]);
+      setBagItems([]);
     } catch (err) {
       setRows([]);
       void messageDialog("Failed to load stock takes.\n" + (err as Error).message);
@@ -41,13 +63,15 @@ export default function StockTakesPanel() {
     }
   }
 
-  async function selectTake(take: StockTake) {
-    setSelected(take);
+  async function selectRow(row: Row) {
+    setSelected(row);
+    setItems([]);
+    setBagItems([]);
     try {
-      setItems((await getStockTake(take.id)).items);
+      if (row.kind === "pallet") setItems((await getStockTake(row.take.id)).items);
+      else setBagItems((await getBagEntry(row.entry.id)).items);
     } catch (err) {
-      setItems([]);
-      void messageDialog("Failed to load stock take items.\n" + (err as Error).message);
+      void messageDialog("Failed to load items.\n" + (err as Error).message);
     }
   }
 
@@ -58,65 +82,140 @@ export default function StockTakesPanel() {
   // The take being applied via the Make Current Stock dialog (summary → confirm → spinner).
   const [makeCurrentTake, setMakeCurrentTake] = useState<StockTake | null>(null);
 
-  function openMakeCurrent() {
-    if (!selected) return;
-    if (!selected.locationId) {
-      void messageDialog("Set a location on this stock take first (Edit).");
+  const selTake = selected?.kind === "pallet" ? selected.take : null;
+  const selBag = selected?.kind === "bag" ? selected.entry : null;
+  const openBagTake = selBag != null && selBag.entryType === "Take" && selBag.dateApplied == null;
+
+  const canEdit = selTake ? !selTake.isTransfer && selTake.dateMadeCurrentStock == null : openBagTake;
+  // A made-current take (pallet or bag) stays; a bag delivery entered wrongly can go.
+  const canDelete = selTake
+    ? selTake.dateMadeCurrentStock == null
+    : selBag != null && (selBag.entryType === "Received" || selBag.dateApplied == null);
+  const canMakeCurrent = selTake ? !selTake.isTransfer && selTake.dateMadeCurrentStock == null : openBagTake;
+
+  function editSelected() {
+    if (selTake) setEditModal({ existing: selTake });
+    else if (selBag && openBagTake) setBagModal({ mode: "take", existing: selBag });
+  }
+
+  async function makeCurrent() {
+    if (selTake) {
+      if (!selTake.locationId) {
+        void messageDialog("Set a location on this stock take first (Edit).");
+        return;
+      }
+      setMakeCurrentTake(selTake);
       return;
     }
-    setMakeCurrentTake(selected);
+    if (!selBag || !openBagTake) return;
+    const ok = await confirmDialog(
+      `Make Bag Take B${selBag.id} current?\n\nThe ${selBag.productCount.toLocaleString()} counted products are set to their counted bag figures. Products not on this take, and all pallet counts, are left as they are.`,
+    );
+    if (!ok) return;
+    try {
+      await makeBagTakeCurrent(selBag.id);
+      await refresh();
+    } catch (err) {
+      void messageDialog("Failed to make the bag take current.\n" + (err as Error).message);
+    }
   }
 
   async function removeSelected() {
     if (!selected) return;
-    if (!(await confirmDialog(`Delete Stock Take #${selected.id}?`))) return;
+    const label = selTake
+      ? `Stock Take #${selTake.id}`
+      : selBag!.entryType === "Take"
+        ? `Bag Take B${selBag!.id}`
+        : `Bags Received B${selBag!.id} (its ${selBag!.bagCount.toLocaleString()} bags come back off the count)`;
+    if (!(await confirmDialog(`Delete ${label}?`))) return;
     try {
-      await deleteStockTake(selected.id);
+      if (selTake) await deleteStockTake(selTake.id);
+      else await deleteBagEntry(selBag!.id);
       await refresh();
     } catch (err) {
-      void messageDialog("Failed to delete stock take.\n" + (err as Error).message);
+      void messageDialog("Failed to delete.\n" + (err as Error).message);
     }
   }
 
-  const columns: Column<StockTake>[] = [
-  // Best-fit fixed columns; the flexible Created By column absorbs the slack and
-  // truncates with an ellipsis, so the grid never scrolls horizontally.
-    { key: "id", header: "ID", fit: true },
+  const dash = <span className="muted">—</span>;
+
+  const columns: Column<Row>[] = [
+    // Best-fit fixed columns; the flexible Created By column absorbs the slack and
+    // truncates with an ellipsis, so the grid never scrolls horizontally.
+    { key: "id", header: "ID", fit: true, render: (r) => (r.kind === "pallet" ? r.take.id : `B${r.entry.id}`) },
     {
       key: "type",
       header: "Type",
       fit: true,
       render: (r) =>
-        r.isTransfer ? (
+        r.kind === "bag" ? (
+          r.entry.entryType === "Take" ? (
+            <span className="row-badge row-badge-bagtake">Bag Take</span>
+          ) : (
+            <span className="row-badge row-badge-bagsin">Bags In</span>
+          )
+        ) : r.take.isTransfer ? (
           <span className="row-badge row-badge-transfer">Transfer</span>
         ) : (
           <span className="row-badge row-badge-take">Stock Take</span>
         ),
     },
-    { key: "dateCreated", header: "Date", fit: true, render: (r) => fmtDateTime(r.dateCreated) },
+    { key: "dateCreated", header: "Date", fit: true, render: (r) => fmtDateTime(r.date) },
     {
       key: "locationName",
       header: "Location",
       fit: true,
-      // Transfers show the movement; takes just their location.
+      // Transfers show the movement; takes just their location; bags have none.
       render: (r) =>
-        r.isTransfer ? `${r.fromLocationName ?? "?"} → ${r.locationName ?? "?"}` : r.locationName,
+        r.kind === "bag"
+          ? dash
+          : r.take.isTransfer
+            ? `${r.take.fromLocationName ?? "?"} → ${r.take.locationName ?? "?"}`
+            : r.take.locationName,
     },
-    { key: "createdBy", header: "Created By" },
-    { key: "productCount", header: "Products", fit: true, align: "right", render: (r) => r.productCount.toLocaleString() },
-    { key: "palletCount", header: "Pallets", fit: true, align: "right", render: (r) => r.palletCount.toLocaleString() },
+    { key: "createdBy", header: "Created By", render: (r) => (r.kind === "pallet" ? r.take.createdBy : r.entry.createdBy) },
+    {
+      key: "productCount",
+      header: "Products",
+      fit: true,
+      align: "right",
+      render: (r) => (r.kind === "pallet" ? r.take.productCount : r.entry.productCount).toLocaleString(),
+    },
+    {
+      key: "palletCount",
+      header: "Pallets",
+      fit: true,
+      align: "right",
+      render: (r) => (r.kind === "pallet" ? r.take.palletCount.toLocaleString() : dash),
+    },
+    {
+      key: "bagCount",
+      header: "Bags",
+      fit: true,
+      align: "right",
+      render: (r) =>
+        r.kind === "pallet"
+          ? dash
+          : (r.entry.entryType === "Received" ? "+" : "") + r.entry.bagCount.toLocaleString(),
+    },
     {
       key: "status",
       header: "Status",
       fit: true,
       render: (r) =>
-        r.isTransfer
-          ? "Transferred"
-          : r.dateMadeCurrentStock
-            ? `Made Current ${fmtDateTime(r.dateMadeCurrentStock)}`
-            : r.dateCompleted
-              ? "Completed"
-              : "Open",
+        r.kind === "bag"
+          ? r.entry.entryType === "Received"
+            ? "Received"
+            : r.entry.dateApplied
+              ? `Made Current ${fmtDateTime(r.entry.dateApplied)}`
+              : "Open"
+          : r.take.isTransfer
+            ? "Transferred"
+            : r.take.dateMadeCurrentStock
+              ? `Made Current ${fmtDateTime(r.take.dateMadeCurrentStock)}`
+              : r.take.dateCompleted
+                ? "Completed"
+                : "Open",
     },
   ];
 
@@ -130,32 +229,85 @@ export default function StockTakesPanel() {
     { key: "_fill", header: "", render: () => null },
   ];
 
+  // Bag take items: what the system held against what was counted. On an open take the
+  // system figure is live; once made current it is the figure the take replaced.
+  const isBagTake = selBag?.entryType === "Take";
+  const bagDiff = (r: BagEntryItem) => r.quantity - (r.systemQuantity ?? 0);
+  const bagItemColumns: Column<BagEntryItem>[] = [
+    { key: "description", header: "Product", fit: true, render: (r) => r.description ?? `#${r.productId}` },
+    { key: "size", header: "Size", fit: true, align: "right", render: (r) => r.size },
+    { key: "upp", header: "UPP", fit: true, align: "right", render: (r) => r.upp },
+    ...(isBagTake
+      ? ([
+          {
+            key: "systemQuantity",
+            header: "System Bags",
+            fit: true,
+            align: "right",
+            render: (r) => (r.systemQuantity ?? 0).toLocaleString(),
+          },
+        ] as Column<BagEntryItem>[])
+      : []),
+    {
+      key: "quantity",
+      header: isBagTake ? "Counted Bags" : "Bags Received",
+      fit: true,
+      align: "right",
+      render: (r) => <strong>{r.quantity.toLocaleString()}</strong>,
+    },
+    ...(isBagTake
+      ? ([
+          {
+            key: "diff",
+            header: "Difference",
+            fit: true,
+            align: "right",
+            render: (r) => {
+              const d = bagDiff(r);
+              return (
+                <strong style={{ color: d === 0 ? undefined : d > 0 ? "#0b63c4" : "#b45309" }}>
+                  {d > 0 ? `+${d.toLocaleString()}` : d < 0 ? `−${(-d).toLocaleString()}` : "0"}
+                </strong>
+              );
+            },
+          },
+        ] as Column<BagEntryItem>[])
+      : []),
+    { key: "_fill", header: "", render: () => null },
+  ];
+
   return (
     <div className="po-open-layout production-page" style={{ flex: 1, minHeight: 0 }}>
       {/* Fixed-width list; the items panel (shown once a take is selected) takes the rest. */}
-      <div className="po-main" style={{ flex: "none", width: 800 }}>
+      <div className="po-main" style={{ flex: "none", width: 880 }}>
         <div className="toolbar">
-          <button className="btn-blue" onClick={() => setEditModal({ existing: null })}>
-            New Stock Take
-          </button>
-          <button className="btn-yellow" onClick={() => setTransferOpen(true)}>
-            New Transfer
-          </button>
-          <button className="btn-blue" onClick={() => setManualOpen(true)}>
-            Add Manual Stock
-          </button>
-          <button
-            className="toolbar-btn"
-            disabled={!selected || selected.isTransfer || selected.dateMadeCurrentStock != null}
-            onClick={() => selected && setEditModal({ existing: selected })}
-          >
+          {/* The "new" buttons in two labelled groups, so the unit is said once per group
+              rather than in every button. */}
+          <div className="toolbar-group" role="group" aria-label="Pallets">
+            <span className="toolbar-group-label">Pallets</span>
+            <button className="btn-blue" onClick={() => setEditModal({ existing: null })}>
+              New Stock Take
+            </button>
+            <button className="btn-yellow" onClick={() => setTransferOpen(true)}>
+              New Transfer
+            </button>
+            <button className="btn-blue" onClick={() => setManualOpen(true)}>
+              Add Manual Stock
+            </button>
+          </div>
+          <div className="toolbar-group" role="group" aria-label="Bags">
+            <span className="toolbar-group-label">Bags</span>
+            <button className="btn-blue" onClick={() => setBagModal({ mode: "take", existing: null })}>
+              New Stock Take
+            </button>
+            <button className="btn-blue" onClick={() => setBagModal({ mode: "received", existing: null })}>
+              Bags Received
+            </button>
+          </div>
+          <button className="toolbar-btn" disabled={!canEdit} onClick={editSelected}>
             Edit
           </button>
-          <button
-            className="toolbar-btn"
-            disabled={!selected || selected.dateMadeCurrentStock != null}
-            onClick={() => void removeSelected()}
-          >
+          <button className="toolbar-btn" disabled={!canDelete} onClick={() => void removeSelected()}>
             Delete
           </button>
           <button className="toolbar-btn" onClick={() => void refresh()} disabled={loading}>
@@ -165,13 +317,13 @@ export default function StockTakesPanel() {
           <div className="toolbar-right">
             <button
               className="btn-lavender"
-              disabled={!selected || selected.isTransfer || selected.dateMadeCurrentStock != null}
+              disabled={!canMakeCurrent}
               title={
-                selected?.dateMadeCurrentStock != null
-                  ? "Already made current stock — only open stock takes can be applied"
+                selected && !canMakeCurrent
+                  ? "Only an open stock take or bag take can be made current"
                   : undefined
               }
-              onClick={openMakeCurrent}
+              onClick={() => void makeCurrent()}
             >
               Make Current Stock
             </button>
@@ -181,27 +333,45 @@ export default function StockTakesPanel() {
         <DataTable
           columns={columns}
           rows={rows}
-          rowKey={(r) => r.id}
-          selectedKey={selected?.id ?? null}
-          onSelect={(r) => void selectTake(r)}
-          onDoubleClick={(r) => setEditModal({ existing: r })}
+          rowKey={(r) => r.key}
+          selectedKey={selected?.key ?? null}
+          onSelect={(r) => void selectRow(r)}
+          onDoubleClick={(r) => {
+            if (r.kind === "pallet") setEditModal({ existing: r.take });
+            else if (r.entry.entryType === "Take" && r.entry.dateApplied == null)
+              setBagModal({ mode: "take", existing: r.entry });
+          }}
           emptyText={loading ? "Loading…" : "No stock takes yet"}
         />
       </div>
 
-      {selected && (
+      {selTake && (
         <div className="po-side stock-take-items" style={{ width: "auto", flex: 1, minWidth: 0 }}>
           <h3 className="po-side-title">
-            {`Stock Take #${selected.id} Items (${items.length.toLocaleString()} products, ${items
+            {`Stock Take #${selTake.id} Items (${items.length.toLocaleString()} products, ${items
               .reduce((s, i) => s + i.palletCount, 0)
               .toLocaleString()} pallets)`}
           </h3>
-          <DataTable
-            columns={itemColumns}
-            rows={items}
-            rowKey={(r) => r.id}
-            emptyText="No items"
-          />
+          <DataTable columns={itemColumns} rows={items} rowKey={(r) => r.id} emptyText="No items" />
+        </div>
+      )}
+
+      {selBag && (
+        <div className="po-side stock-take-items" style={{ width: "auto", flex: 1, minWidth: 0 }}>
+          <h3 className="po-side-title">
+            {isBagTake
+              ? `Bag Take B${selBag.id} Items (${bagItems.length.toLocaleString()} products counted)`
+              : `Bags Received B${selBag.id} (${bagItems.length.toLocaleString()} products, ${bagItems
+                  .reduce((s, i) => s + i.quantity, 0)
+                  .toLocaleString()} bags)`}
+          </h3>
+          <DataTable columns={bagItemColumns} rows={bagItems} rowKey={(r) => r.id} emptyText="No items" />
+          {openBagTake && (
+            <div className="muted" style={{ flex: "none", fontSize: 11, padding: "4px 2px" }}>
+              This take is open, so nothing has changed yet. Make Current Stock sets each counted product to its
+              counted figure.
+            </div>
+          )}
         </div>
       )}
 
@@ -210,6 +380,17 @@ export default function StockTakesPanel() {
           existing={editModal.existing}
           onClose={(saved) => {
             setEditModal(null);
+            if (saved) void refresh();
+          }}
+        />
+      )}
+
+      {bagModal && (
+        <BagEntryModal
+          mode={bagModal.mode}
+          existing={bagModal.existing}
+          onClose={(saved) => {
+            setBagModal(null);
             if (saved) void refresh();
           }}
         />

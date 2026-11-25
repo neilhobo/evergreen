@@ -28,6 +28,7 @@ export interface SalesOrderRow {
   poNumber: string | null;
   comments: string | null;
   pickingComments: string | null;
+  repComments: string | null; // the rep's note to the office
   hasPos: boolean;
   officeNote: string | null; // why the office returned it
   dateCreated: string;
@@ -64,6 +65,7 @@ export interface SalesOrderInput {
   poNumber: string | null;
   comments: string | null;
   pickingComments: string | null;
+  repComments: string | null;
   hasPos: boolean;
   copiedFromId?: number;
   items: OrderItemInput[];

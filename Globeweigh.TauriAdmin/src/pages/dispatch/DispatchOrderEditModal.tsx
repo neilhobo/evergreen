@@ -94,6 +94,8 @@ export default function DispatchOrderEditModal({ existing, onClose, sales, appro
   const [trailerNo, setTrailerNo] = useState(existing?.trailerNo ?? "");
   const [comments, setComments] = useState(fromSales?.comments ?? ""); // prints on the delivery note
   const [pickingComments, setPickingComments] = useState(fromSales?.pickingComments ?? "");
+  // The rep's note to the office: theirs to type (My Orders), read-only for the office.
+  const [repComments, setRepComments] = useState(fromSales?.repComments ?? "");
   const [items, setItems] = useState<ItemRow[]>(
     (fromSales?.items ?? []).map((i) => ({ productId: i.productId, quantity: i.quantity, price: i.price, costingZoneId: i.costingZoneId ?? null })),
   );
@@ -153,6 +155,7 @@ export default function DispatchOrderEditModal({ existing, onClose, sales, appro
           setOrderNoEditable(detail.orderNoEditable);
           setComments(detail.comments ?? "");
           setPickingComments(detail.pickingComments ?? "");
+          setRepComments(detail.repComments ?? "");
           setHasPos(detail.hasPos ?? false);
           setAddressId(detail.addressId);
           setSalesRepId(detail.salesRepId);
@@ -333,6 +336,7 @@ export default function DispatchOrderEditModal({ existing, onClose, sales, appro
           poNumber: payload.poNumber,
           comments: payload.comments,
           pickingComments: payload.pickingComments,
+          repComments: repComments.trim() || null,
           hasPos: payload.hasPos,
           items: payload.items,
         };
@@ -574,6 +578,21 @@ export default function DispatchOrderEditModal({ existing, onClose, sales, appro
                         onChange={(e) => setPickingComments(e.target.value)}
                       />
                     </label>
+                    {/* The rep's note to the office, under Picking. Theirs to type in My Orders;
+                        the office reads it here (editing an order, or approving one) but cannot
+                        change it. A new office order has no rep note, so no box. */}
+                    {(sales || approve || existing) && (
+                      <label className={cx(styles.field, "ld-row", "ld-row-top", "od-comment")}>
+                        <span className={styles.fieldLabel}>Rep</span>
+                        <textarea
+                          className="ld-input ld-comments-box od-readonly-box"
+                          value={repComments}
+                          readOnly={!sales}
+                          title={sales ? undefined : "The sales rep's note to the office (read-only)"}
+                          onChange={(e) => setRepComments(e.target.value)}
+                        />
+                      </label>
+                    )}
                     {!sales &&
                       (salesRepFixed ? (
                         <div className={cx(styles.field, "ld-row")}>

@@ -18,6 +18,9 @@ public class DispatchOrderEntity
     public DateTime? DeliveryDate { get; set; }
     public string? Comments { get; set; } // prints on the delivery note
     public string? PickingComments { get; set; } // instructions for the pickers
+    // The sales rep's note to the office (Migrations/AddSalesRepComments.sql). Set when the
+    // order is made; never printed, never shown to the pickers.
+    public string? RepComments { get; set; }
     public int AddressId { get; set; }
     public string? AddressFull { get; set; }
     public int HaulierId { get; set; }

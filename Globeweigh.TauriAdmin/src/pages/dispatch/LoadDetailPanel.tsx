@@ -433,6 +433,7 @@ export default function LoadDetailPanel({ loadId, preCommercial = false, allowUn
                   <div className={cx(styles.summaryCol, styles.summaryColFill)}>
                     <Pair label="Delivery Note" value={noteText(orderEdit?.comments)} />
                     <Pair label="Picking" value={noteText(orderEdit?.pickingComments)} />
+                    <Pair label="Rep" value={noteText(orderEdit?.repComments)} />
                   </div>
                 </div>
               )}

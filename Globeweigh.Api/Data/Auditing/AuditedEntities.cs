@@ -174,6 +174,7 @@ public static class AuditedEntities
                 [nameof(DispatchOrderEntity.TrailerNo)] = "Trailer No",
                 [nameof(DispatchOrderEntity.Comments)] = "Delivery Note Comments",
                 [nameof(DispatchOrderEntity.PickingComments)] = "Picking Comments",
+                [nameof(DispatchOrderEntity.RepComments)] = "Rep Comments",
                 [nameof(DispatchOrderEntity.HasPos)] = "POS Board",
                 [nameof(DispatchOrderEntity.OnHold)] = "On Hold",
                 [nameof(DispatchOrderEntity.SalesRepId)] = "Sales Rep",

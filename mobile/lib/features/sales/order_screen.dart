@@ -285,6 +285,8 @@ class _Body extends StatelessWidget {
               if (o.comments?.isNotEmpty ?? false) _Row(icon: Icons.notes, label: 'Comments', value: o.comments!),
               if (o.pickingComments?.isNotEmpty ?? false)
                 _Row(icon: Icons.inventory_2_outlined, label: 'Picking comments', value: o.pickingComments!),
+              if (o.repComments?.isNotEmpty ?? false)
+                _Row(icon: Icons.chat_bubble_outline, label: 'Note to office', value: o.repComments!),
             ],
           ),
         ),

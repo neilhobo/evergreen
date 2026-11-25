@@ -1199,6 +1199,13 @@ select.cl-delivery-order {
   width: 140px;
 }
 
+/* The Rep comments box when it is the office looking: there to read, not to type in. */
+.od-comment .od-readonly-box:read-only {
+  background: #f6f8fa;
+  color: #334155;
+  cursor: default;
+}
+
 /* A validation note under its control, in the row's value column. */
 .od-stack {
   display: flex;

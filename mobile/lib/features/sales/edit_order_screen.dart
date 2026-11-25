@@ -39,6 +39,7 @@ class _EditOrderScreenState extends ConsumerState<EditOrderScreen> {
   final _po = TextEditingController();
   final _comments = TextEditingController();
   final _picking = TextEditingController();
+  final _rep = TextEditingController();
   bool _hasPos = false;
   List<OrderItem> _items = [];
   Map<int, double> _zonePrices = {};
@@ -59,6 +60,7 @@ class _EditOrderScreenState extends ConsumerState<EditOrderScreen> {
       _po.text = o.poNumber ?? '';
       _comments.text = o.comments ?? '';
       _picking.text = o.pickingComments ?? '';
+      _rep.text = o.repComments ?? '';
       _hasPos = o.hasPos;
       _items = [...o.items];
       WidgetsBinding.instance.addPostFrameCallback((_) => _loadExistingCustomer(o));
@@ -72,6 +74,7 @@ class _EditOrderScreenState extends ConsumerState<EditOrderScreen> {
     _po.dispose();
     _comments.dispose();
     _picking.dispose();
+    _rep.dispose();
     super.dispose();
   }
 
@@ -251,6 +254,7 @@ class _EditOrderScreenState extends ConsumerState<EditOrderScreen> {
       poNumber: t(_po),
       comments: t(_comments),
       pickingComments: t(_picking),
+      repComments: t(_rep),
       hasPos: _hasPos,
       items: _items,
     );
@@ -469,6 +473,15 @@ class _EditOrderScreenState extends ConsumerState<EditOrderScreen> {
                 const SectionLabel('Picking comments'),
                 TextField(
                   controller: _picking,
+                  minLines: 1,
+                  maxLines: 4,
+                  decoration: _dec('Optional'),
+                  style: const TextStyle(fontSize: 14),
+                ),
+                const SizedBox(height: 12),
+                const SectionLabel('Note to office'),
+                TextField(
+                  controller: _rep,
                   minLines: 1,
                   maxLines: 4,
                   decoration: _dec('Optional'),

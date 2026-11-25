@@ -22,7 +22,7 @@ export interface WbPending { id:number; idRef:string|null; isOutgoing:boolean; p
 export interface WbCompleted { id:number; haulierName:string|null; trailerNo:string|null; weightIn:number; dateWeightOut:string|null; weightOut:number; netWeight:number|null; orderCount:number|null; pickedQuantity:number; emailSentAt:string|null; emailSentTo:string|null; dispatchEmailSentAt:string|null; dispatchEmailSentTo:string|null; }
 // costingZoneId: the zone the line was priced from when a sales rep changed it for this order; null = the customer's zone.
 export interface OrderItemInput { productId:number; quantity:number|null; price:number|null; costingZoneId?:number|null; }
-export interface OrderInput { customerId:number; addressId:number; haulierId:number; deliveryDate:string|null; poNumber:string|null; comments:string|null; pickingComments:string|null; hasPos:boolean; salesRepId?:number|null; vehicleReg:string|null; trailerNo:string|null; orderNo?:number|null; items:OrderItemInput[]; }
+export interface OrderInput { customerId:number; addressId:number; haulierId:number; deliveryDate:string|null; poNumber:string|null; comments:string|null; pickingComments:string|null; repComments?:string|null; hasPos:boolean; salesRepId?:number|null; vehicleReg:string|null; trailerNo:string|null; orderNo?:number|null; items:OrderItemInput[]; }
 export const getOpenOrders = () => apiGet<DispatchOrder[]>(`/dispatch/orders`);
 // mine: only orders whose Sales Rep is the signed-in user (My Orders > Completed).
 export const getCompletedOrders = (from:string,to:string,mine=false) => apiGet<DispatchOrder[]>(`/dispatch/completed?from=${from}&to=${to}${mine ? "&mine=true" : ""}`);
@@ -35,7 +35,7 @@ export const unpickPallet = (pickedId:number) => apiPost<void>(`/dispatch/picked
 export interface OrderEditItem { productId:number; quantity:number|null; price:number|null; costingZoneId:number|null; }
 // Items plus the header fields the grid rows omit (comments, addressId), for prefilling the edit form.
 // orderNoEditable: true only for a pre-hand-over open order, whose ad-hoc number may be corrected.
-export interface OrderEditDetail { orderNo:number; orderNoEditable:boolean; comments:string|null; pickingComments:string|null; hasPos:boolean; addressId:number; salesRepId:number|null; salesRepName:string|null; salesRepFixed:boolean; items:OrderEditItem[]; }
+export interface OrderEditDetail { orderNo:number; orderNoEditable:boolean; comments:string|null; pickingComments:string|null; repComments:string|null; hasPos:boolean; addressId:number; salesRepId:number|null; salesRepName:string|null; salesRepFixed:boolean; items:OrderEditItem[]; }
 export const getOrderEditItems = (orderId:number) => apiGet<OrderEditDetail>(`/dispatch/orders/${orderId}/edit-items`);
 export const getLoads = () => apiGet<WeighbridgePreLoad[]>("/dispatch/loads");
 export const getDispatchPending = () => apiGet<WbPending[]>("/dispatch/pending");

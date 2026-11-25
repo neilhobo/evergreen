@@ -302,7 +302,13 @@ export default function DataTable<T>({
                 className={classes || undefined}
                 onClick={(e) => {
                   onSelect?.(row, e, view);
-                  wrapRef.current?.focus();
+                  // Focus the grid for arrow-key selection — but only when it has a
+                  // selection, and never when the click was on a control inside a cell:
+                  // the grid's scroll box is focusable in current Chromium even without
+                  // a tabIndex, so focusing it pulled the caret out of an input the user
+                  // had just clicked into (the bag entry dialogs).
+                  const onControl = (e.target as HTMLElement).closest("input, select, textarea, button, a");
+                  if (onSelect && !onControl) wrapRef.current?.focus();
                 }}
                 onDoubleClick={() => onDoubleClick?.(row)}
               >

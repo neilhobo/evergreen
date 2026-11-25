@@ -9,7 +9,7 @@ interface Props {
 }
 
 // Camera. Ports the WPF Touch CameraView (a single live camera). The desktop hard-coded the
-// Production camera at 192.168.250.191; here we use the API's Gate/Barrier config (go2rtc
+// Production camera at 10.0.100.191; here we use the API's Gate/Barrier config (go2rtc
 // base + camera list) — the same source TauriAdmin uses — defaulting to the Production camera
 // and offering a quick switcher when more than one is configured.
 export default function CameraScreen({ onHome }: Props) {

@@ -405,6 +405,10 @@ export default function CompletedOrdersPage({ user, onViewOrder, mine = false }:
                     detail ? <span className={styles.prose}>{detail.pickingComments}</span> : "…"
                   }
                 />
+                <Field
+                  label="Rep"
+                  value={detail ? <span className={styles.prose}>{detail.repComments}</span> : "…"}
+                />
               </section>
             </div>
           )}

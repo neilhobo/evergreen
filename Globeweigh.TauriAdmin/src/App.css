@@ -1339,6 +1339,26 @@ input {
   color: var(--text-label);
 }
 
+/* A labelled group of toolbar buttons (Stock Takes: Pallets | Bags): a small caption, then
+   the group's buttons, boxed with a hairline so each group reads as one unit. */
+.toolbar-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #f8fafc;
+}
+.toolbar-group-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #475569;
+  margin-right: 2px;
+}
+
 /* The toolbar's From / To date filters (components/ToolbarDate): the browser's date input at the
    strip's 26px, like the search box, with the label inside the field as a small caption. The
    caption column is the same width on both so the two dates line up. */
@@ -3563,6 +3583,10 @@ input[type="datetime-local"].form-input::-webkit-datetime-edit {
 .row-badge-transfer { background: #b8860b; }
 .row-badge-production { background: #dc2626; }
 .row-badge-order { background: #16a34a; }
+/* Bag stock: a bag stock take, and a delivery of empty bags. */
+.row-badge-bagtake { background: #0e7490; }
+.row-badge-bagsin { background: #334155; }
+.row-badge-note { background: #a16207; }
 /* Hauliers: marks the hauliers that reach the Touch Weigh In list. Its own
    modifier rather than reusing -order so the two grids stay independent. */
 .row-badge-intake { background: #16a34a; }

@@ -4,7 +4,7 @@ publish_to: 'none'
 
 # Bumped by the release scripts (mobile/tools); the build number after "+" is
 # what the update prompt compares.
-version: 1.0.0+6
+version: 1.0.0+7
 
 environment:
   # The Mac that builds iOS (and Shorebird) runs an older Flutter than this PC.

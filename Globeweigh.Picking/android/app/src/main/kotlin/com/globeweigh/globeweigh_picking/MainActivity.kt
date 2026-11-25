@@ -10,6 +10,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.view.KeyEvent
+import android.view.WindowManager
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
@@ -31,6 +33,15 @@ class MainActivity : FlutterActivity() {
             runOnUiThread { scanChannel?.invokeMethod("onScan", data) }
         }
     }
+
+    // A plug-in keyboard-wedge scanner (USB/Bluetooth HID) — see HidScanner. Its scans go to
+    // Flutter under their own method name, so the app knows the operator is scanning away
+    // from the tablet (and must not be stopped by a pop-up they cannot see).
+    private val hidScanner =
+        HidScanner { data -> scanChannel?.invokeMethod("onHandheldScan", data) }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        hidScanner.handle(event) || super.dispatchKeyEvent(event)
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -67,6 +78,16 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "playError" -> {
                     playErrorTone()
+                    result.success(null)
+                }
+                // Hold the screen on while a handheld scanning session runs: if the tablet
+                // slept, the scans would go nowhere and nobody would be there to notice.
+                "keepAwake" -> {
+                    if (call.arguments == true) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
                     result.success(null)
                 }
                 else -> result.notImplemented()
@@ -129,6 +150,7 @@ class MainActivity : FlutterActivity() {
         } catch (_: IllegalArgumentException) {
             // not registered — ignore
         }
+        hidScanner.reset()
         super.onPause()
     }
 

@@ -23,7 +23,7 @@ export const getStockLocations = () => apiGet<StockLocation[]>(`/stock/locations
 // Live stock movement feed: production/stock-take additions (+1), order depletions
 // (-1) and transfers (0, net-zero moves between locations). productId is null on
 // whole-take rows.
-export interface StockMovement { id:string; date:string|null; type:string; productId:number|null; description:string|null; size:number|null; reference:string; qty:number; direction:number; }
+export interface StockMovement { id:string; date:string|null; type:string; productId:number|null; description:string|null; size:number|null; reference:string; qty:number; direction:number; note?:string|null; }
 export const getStockHistory = (from: string, to: string) =>
   apiGet<StockMovement[]>(`/stock/history?from=${from}&to=${to}`);
 
@@ -54,3 +54,30 @@ export const manualAddStock = (productId: number, locationId: number, palletCoun
 export interface MakeCurrentResult { broughtBack:number; markedOut:number; created:number; inStock:number; }
 export const makeCurrentStock = (id: number) =>
   apiPost<MakeCurrentResult>(`/stock/takes/${id}/make-current`, {});
+
+// ---- Bag stock: a count of EMPTY bags per finished product ----
+// The count is derived on the API: latest made-current bag take + bags received since
+// − pallets made since × UPP. bagCount null = never counted and no delivery entered.
+export interface BagSummaryItem { productId:number; gtin:string|null; description:string|null; size:number|null; upp:number; categoryId:number; category:string|null; bagCount:number|null; }
+export const getBagSummary = () => apiGet<BagSummaryItem[]>(`/stock/bags/summary`);
+// Same shape as the pallet history: Production (bags used, −), Bags In (+), Bag Take (±).
+export const getBagHistory = (from: string, to: string) =>
+  apiGet<StockMovement[]>(`/stock/bags/history?from=${from}&to=${to}`);
+
+// A bag stock take ("Take": open until made current) or a delivery of bags ("Received":
+// counts as soon as it is saved).
+export interface BagEntry { id:number; entryType:"Take"|"Received"; dateCreated:string; dateApplied:string|null; createdBy:string|null; productCount:number; bagCount:number; }
+export interface BagEntryItem { id:number; productId:number; gtin:string|null; description:string|null; size:number|null; upp:number|null; quantity:number; systemQuantity:number|null; }
+export interface BagEntryDetail extends BagEntry { items: BagEntryItem[]; }
+export interface BagEntryItemInput { productId:number; quantity:number; }
+export const getBagEntries = () => apiGet<BagEntry[]>(`/stock/bags/entries`);
+export const getBagEntry = (id: number) => apiGet<BagEntryDetail>(`/stock/bags/entries/${id}`);
+export const createBagTake = (items: BagEntryItemInput[]) => apiPost<BagEntry>(`/stock/bags/takes`, { items });
+export const updateBagTake = (id: number, items: BagEntryItemInput[]) => apiPut<BagEntry>(`/stock/bags/takes/${id}`, { items });
+export const receiveBags = (items: BagEntryItemInput[]) => apiPost<BagEntry>(`/stock/bags/received`, { items });
+export const makeBagTakeCurrent = (id: number) => apiPost<void>(`/stock/bags/takes/${id}/make-current`, {});
+export const deleteBagEntry = (id: number) => request<void>("DELETE", `/stock/bags/entries/${id}`);
+
+// A free-text note in the bag history (moves no bags). productId ties it to one product.
+export const addBagNote = (note: string, productId: number | null) =>
+  apiPost<void>(`/stock/bags/notes`, { note, productId });
