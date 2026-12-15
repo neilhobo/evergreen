@@ -21,7 +21,7 @@ import {
 import { getHauliers, HaulierRow } from "../../api/hauliers";
 import { FINISHED_PRODUCT_TYPE_ID, getProducts, priceUnitsOf, Product } from "../../api/products";
 import { getZonePrices } from "../../api/costing";
-import { toDateInput } from "../../format";
+import { mondayOf, toDateInput } from "../../format";
 import AddOrderItemModal, { OrderItemDraft } from "./AddOrderItemModal";
 import SelectCustomerAddressModal from "./SelectCustomerAddressModal";
 import { ORDER_DIALOG_WIDTH, ORDER_DIALOG_HEIGHT } from "./orderDialogSize";
@@ -60,6 +60,21 @@ interface ItemRow {
 
 const POS_ROW: ItemRow = { productId: 0, quantity: 1, price: null, isPos: true };
 
+// A yyyy-MM-dd day moved on by n days.
+function addDays(day: string, n: number): string {
+  const [y, m, d] = day.split("-").map(Number);
+  return toDateInput(new Date(y, m - 1, d + n).toISOString());
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// A week in the Week commencing list, by its Monday and the Sunday it runs to:
+// "Mon 30 Nov 2026 (to Sun 6 Dec)".
+function weekLabel(monday: string): string {
+  const [y, m, d] = monday.split("-").map(Number);
+  const end = new Date(y, m - 1, d + 6);
+  return `Mon ${d} ${MONTHS[m - 1]} ${y} (to Sun ${end.getDate()} ${MONTHS[end.getMonth()]})`;
+}
+
 // Mirrors CreateDispatchOrderView — add/edit a dispatch order and its line items.
 // Header fields sit in the left column; the order items grid fills the right.
 export default function DispatchOrderEditModal({ existing, onClose, sales, approve }: Props) {
@@ -89,6 +104,25 @@ export default function DispatchOrderEditModal({ existing, onClose, sales, appro
   const [haulierId, setHaulierId] = useState(0);
   const [asap, setAsap] = useState(start ? start.deliveryDate == null : true);
   const [deliveryDate, setDeliveryDate] = useState(toDateInput(start?.deliveryDate));
+  // "Week commencing": the delivery is wanted some time in a week rather than on a day. The
+  // week is held (and saved) as its Monday, yyyy-MM-dd.
+  const [isWeek, setIsWeek] = useState(!!start?.deliveryDate && !!start.deliveryIsWeek);
+  const [weekStart, setWeekStart] = useState(
+    start?.deliveryDate && start.deliveryIsWeek ? mondayOf(start.deliveryDate) : "",
+  );
+  // The weeks on offer: this one and the next half year's, plus the order's own if it is
+  // outside that (an old order being edited).
+  const weekOptions = useMemo(() => {
+    const first = mondayOf();
+    const weeks = Array.from({ length: 27 }, (_, i) => addDays(first, 7 * i));
+    if (weekStart && !weeks.includes(weekStart)) weeks.push(weekStart);
+    return weeks.sort();
+  }, [weekStart]);
+  function onWeekToggle(on: boolean) {
+    setIsWeek(on);
+    // Start from the week of the day already chosen; with none, next week.
+    if (on && !weekStart) setWeekStart(deliveryDate ? mondayOf(deliveryDate) : addDays(mondayOf(), 7));
+  }
   const [poNumber, setPoNumber] = useState(start?.poNumber ?? "");
   const [vehicleReg, setVehicleReg] = useState(existing?.vehicleReg ?? "");
   const [trailerNo, setTrailerNo] = useState(existing?.trailerNo ?? "");
@@ -101,6 +135,8 @@ export default function DispatchOrderEditModal({ existing, onClose, sales, appro
   );
   // A POS (point-of-sale) board: 0 or 1 per order, no product/stock/price behind it.
   const [hasPos, setHasPos] = useState(fromSales?.hasPos ?? false);
+  // April Payment: a preseason order paid for in April. A tick the rep or the office sets.
+  const [aprilPayment, setAprilPayment] = useState(fromSales?.aprilPayment ?? false);
   // The sales rep the order is credited to (office orders only). An order a rep sent from My
   // Orders keeps that rep, shown fixed; any other order gets the dropdown.
   const [salesReps, setSalesReps] = useState<SalesRepRef[]>([]);
@@ -157,6 +193,7 @@ export default function DispatchOrderEditModal({ existing, onClose, sales, appro
           setPickingComments(detail.pickingComments ?? "");
           setRepComments(detail.repComments ?? "");
           setHasPos(detail.hasPos ?? false);
+          setAprilPayment(detail.aprilPayment ?? false);
           setAddressId(detail.addressId);
           setSalesRepId(detail.salesRepId);
           if (detail.salesRepFixed) setSalesRepFixed(detail.salesRepName ?? "The rep who sent it");
@@ -308,15 +345,19 @@ export default function DispatchOrderEditModal({ existing, onClose, sales, appro
       .filter((i) => i.productId > 0)
       .map((i) => ({ productId: i.productId, quantity: i.quantity, price: i.price, costingZoneId: i.costingZoneId ?? null }));
 
+    // The day delivery is wanted, or the Monday of the week it is wanted in.
+    const day = isWeek ? weekStart : deliveryDate;
     const payload: OrderInput = {
       customerId,
       addressId: selectedAddress?.id ?? 0,
       haulierId,
-      deliveryDate: asap ? null : deliveryDate ? new Date(deliveryDate).toISOString() : null,
+      deliveryDate: asap ? null : day ? new Date(day).toISOString() : null,
+      deliveryIsWeek: !asap && isWeek && !!day,
       poNumber: poNumber.trim() || null,
       comments: comments.trim() || null,
       pickingComments: pickingComments.trim() || null,
       hasPos,
+      aprilPayment,
       salesRepId,
       vehicleReg: vehicleReg.trim() || null,
       trailerNo: trailerNo.trim() || null,
@@ -333,11 +374,13 @@ export default function DispatchOrderEditModal({ existing, onClose, sales, appro
           customerId: payload.customerId,
           addressId: payload.addressId,
           deliveryDate: payload.deliveryDate,
+          deliveryIsWeek: payload.deliveryIsWeek,
           poNumber: payload.poNumber,
           comments: payload.comments,
           pickingComments: payload.pickingComments,
           repComments: repComments.trim() || null,
           hasPos: payload.hasPos,
+          aprilPayment,
           items: payload.items,
         };
         if (salesOrder) await updateSalesOrder(salesOrder.id, draft);
@@ -523,20 +566,61 @@ export default function DispatchOrderEditModal({ existing, onClose, sales, appro
                       </select>
                     </label>
                     )}
-                    <div className={cx(styles.field, "ld-row")}>
+                    {/* ASAP, a week ("week commencing") or a day: three ticks, always shown, one of
+                        them on. When it is not ASAP the week or the day is picked on the line
+                        beneath. */}
+                    <div className={cx(styles.field, "ld-row", !asap && "ld-row-top")}>
                       <span className={styles.fieldLabel}>Delivery</span>
                       <div className="od-delivery">
                         <label className="ld-check">
-                          <input type="checkbox" checked={asap} onChange={(e) => setAsap(e.target.checked)} />
+                          <input type="checkbox" checked={asap} onChange={() => setAsap(true)} />
                           <span>ASAP</span>
                         </label>
-                        {!asap && (
+                        <label className="ld-check">
                           <input
-                            className="ld-input"
-                            type="date"
-                            value={deliveryDate}
-                            onChange={(e) => setDeliveryDate(e.target.value)}
+                            type="checkbox"
+                            checked={!asap && isWeek}
+                            onChange={() => {
+                              setAsap(false);
+                              onWeekToggle(true);
+                            }}
                           />
+                          <span>Week commencing</span>
+                        </label>
+                        <label className="ld-check">
+                          <input
+                            type="checkbox"
+                            checked={!asap && !isWeek}
+                            onChange={() => {
+                              setAsap(false);
+                              onWeekToggle(false);
+                            }}
+                          />
+                          <span>Date</span>
+                        </label>
+                        {!asap && (
+                          <>
+                            {isWeek ? (
+                              <select
+                                className="ld-input od-delivery-when"
+                                value={weekStart}
+                                onChange={(e) => setWeekStart(e.target.value)}
+                              >
+                                {weekOptions.map((w) => (
+                                  <option key={w} value={w}>
+                                    {weekLabel(w)}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <input
+                                className="ld-input od-delivery-when"
+                                type="date"
+                                value={deliveryDate}
+                                onChange={(e) => setDeliveryDate(e.target.value)}
+                              />
+                            )}
+                          </>
                         )}
                       </div>
                     </div>
@@ -544,6 +628,14 @@ export default function DispatchOrderEditModal({ existing, onClose, sales, appro
                       <span className={styles.fieldLabel}>PO Number</span>
                       <input className="ld-input" value={poNumber} onChange={(e) => setPoNumber(e.target.value)} />
                     </label>
+                    {/* A preseason order paid for in April. A flag for the office only. */}
+                    <div className={cx(styles.field, "ld-row")}>
+                      <span className={styles.fieldLabel}>April Payment</span>
+                      <label className="ld-check" title="Preseason order, paid in April">
+                        <input type="checkbox" checked={aprilPayment} onChange={(e) => setAprilPayment(e.target.checked)} />
+                        <span>Preseason order</span>
+                      </label>
+                    </div>
                     {!sales && (
                     <>
                     <label className={cx(styles.field, "ld-row")}>

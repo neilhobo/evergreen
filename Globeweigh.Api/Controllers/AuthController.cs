@@ -312,6 +312,7 @@ public class AuthController : ControllerBase
     /// still reads that view, which Migrations/TouchLoginByUserType.sql repoints at the
     /// same rule, so both stay in step.
     /// </summary>
+    [SiteOrTablet]
     [HttpGet("touch-users")]
     public async Task<ActionResult<IEnumerable<TouchUserRow>>> TouchUsers(CancellationToken ct = default)
     {
@@ -331,6 +332,7 @@ public class AuthController : ControllerBase
     /// Touch login by userId + numeric passcode. Mirrors GlobeweighUserRepository.LoginTouch:
     /// a blank stored passcode only matches a blank entry, otherwise an exact compare. Plaintext.
     /// </summary>
+    [SiteOrTablet]
     [HttpPost("touch-login")]
     public async Task<ActionResult<AdminUserDto>> TouchLogin([FromBody] TouchLoginRequest req, CancellationToken ct = default)
     {

@@ -3,14 +3,17 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:ota_update/ota_update.dart';
+import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../api/api_client.dart';
 import '../config.dart';
+import '../models/pending_load.dart';
 import '../models/update_info.dart';
 import '../services/device_registration.dart';
+import '../services/home_style.dart';
 import '../services/patch_updater.dart';
+import '../services/pick_location.dart';
 import '../services/session.dart';
 import '../services/vnc_companion.dart';
 import '../theme/app_colors.dart';
@@ -19,6 +22,7 @@ import '../widgets/wordmark.dart';
 import 'login_screen.dart';
 import 'pending_loads_screen.dart';
 import 'settings_screen.dart';
+import 'update_screen.dart';
 
 /// Landing screen — navy immersive entry with the Globeweigh wordmark and the
 /// primary "Pending Loads" action. Also checks for a queued release and lets the
@@ -34,15 +38,12 @@ class _HomeScreenState extends State<HomeScreen> {
   final _api = ApiClient();
 
   UpdateInfo? _update;
-  OtaStatus? _otaStatus;
-  String _otaPercent = '0';
-  String? _otaError;
 
   String? _deviceName;
   String? _ipAddress;
   String? _version;
 
-  int? _pendingCount;
+  List<PendingLoad>? _pendingLoads;
   Timer? _pendingTimer;
   // "Later" on the update overlay hides it until this time (it re-appears — the
   // update must stay hard to miss, but can't hard-block work during a delivery).
@@ -61,6 +62,13 @@ class _HomeScreenState extends State<HomeScreen> {
     _patch.checkAndDownload();
     _loadDeviceInfo();
     _loadPendingCount();
+    // Where the tablet is picking: redraw when it changes, and work it out now — after
+    // asking (once) for the permission Android wants before it gives the Wi-Fi name. The
+    // answer to that prompt lands a moment later, hence the second look.
+    PickLocation.current.addListener(_onPatchChanged);
+    HomeStylePref.current.addListener(_onPatchChanged);
+    PickLocation.askForWifiNameOnce().then((_) => _syncNetwork());
+    Future.delayed(const Duration(seconds: 10), _syncNetwork);
     // Remote support (droidVNC-NG): nudge its VNC server running — headless on a
     // provisioned device, a safe no-op everywhere else — and offer the one-time
     // install on devices that don't have it yet.
@@ -69,7 +77,8 @@ class _HomeScreenState extends State<HomeScreen> {
     // Keep the home-screen count fresh AND keep re-checking for a queued release —
     // the tablets are left running for weeks, so a one-shot startup check meant a
     // pushed update was never seen until the next app restart.
-    _pendingTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+    _pendingTimer = Timer.periodic(const Duration(minutes: 1), (_) async {
+      await _syncNetwork();
       _loadPendingCount();
       _checkForUpdate();
       _patch.checkAndDownload();
@@ -80,6 +89,8 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _pendingTimer?.cancel();
     _patch.state.removeListener(_onPatchChanged);
+    PickLocation.current.removeListener(_onPatchChanged);
+    HomeStylePref.current.removeListener(_onPatchChanged);
     super.dispose();
   }
 
@@ -120,11 +131,38 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
+  // Which connection to use (site server, or remote when off site) and whether the tablet
+  // is on the main yard's Wi-Fi — which makes it the main yard. Runs every minute; never
+  // prompts, and never changes the location for any other reason.
+  Future<void> _syncNetwork() async {
+    if (!mounted) return;
+    final before = PickLocation.current.value?.id;
+    await AppConfig.refresh();
+    await PickLocation.refreshOptions(_api);
+    await PickLocation.checkNetwork();
+    if (!mounted) return;
+    setState(() {});
+    // Tell the server straight away when the location changed (it rides the check-in).
+    if (PickLocation.current.value?.id != before) _checkForUpdate();
+  }
+
+  Future<void> _changeLocation() async {
+    final chosen = await showDialog<LocationOption>(
+      context: context,
+      builder: (_) => _LocationDialog(api: _api),
+    );
+    if (chosen == null) return;
+    await PickLocation.choose(chosen, Session.current?.fullName);
+    _checkForUpdate();
+    // On the main yard's Wi-Fi the network has the last word.
+    await _syncNetwork();
+  }
+
   Future<void> _loadPendingCount() async {
     try {
       final rows = await _api.getPending();
       if (!mounted) return;
-      setState(() => _pendingCount = rows.length);
+      setState(() => _pendingLoads = rows);
     } catch (_) {
       // Leave the last known count (or unknown) if the server can't be reached.
     }
@@ -187,40 +225,51 @@ class _HomeScreenState extends State<HomeScreen> {
       (_restartSnoozedUntil == null ||
           DateTime.now().isAfter(_restartSnoozedUntil!));
 
-  Future<void> _openPendingLoads(BuildContext context) async {
+  // [loadId]: go straight to that load (the "Location rail" style's load rows).
+  Future<void> _openPendingLoads(BuildContext context, {int? loadId}) async {
     await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const PendingLoadsScreen()),
+      MaterialPageRoute(
+        builder: (_) => PendingLoadsScreen(initialLoadId: loadId),
+      ),
     );
     _loadPendingCount();
   }
 
-  void _startUpdate() {
-    final pkg = _update?.pendingPackageFileName;
-    if (pkg == null) return;
-    final url =
-        '${AppConfig.apiBaseUrl}/api/devices/apk?fileName=${Uri.encodeComponent(pkg)}';
-    setState(() {
-      _otaError = null;
-      _otaStatus = OtaStatus.DOWNLOADING;
-      _otaPercent = '0';
-    });
+  // Android's Wi-Fi + mobile-data switches, slid up over the app, so the picker can turn
+  // the SIM on or off without leaving it (an app may not flip mobile data itself). The
+  // connection is re-checked a few times afterwards so the home screen catches up quickly.
+  Future<void> _openInternetPanel() async {
+    var opened = false;
     try {
-      OtaUpdate()
-          .execute(url, destinationFilename: 'globeweigh-picking-update.apk')
-          .listen((OtaEvent event) {
-        if (!mounted) return;
-        setState(() {
-          _otaStatus = event.status;
-          _otaPercent = event.value ?? _otaPercent;
-          if (event.status != OtaStatus.DOWNLOADING &&
-              event.status != OtaStatus.INSTALLING) {
-            _otaError = event.value;
-          }
-        });
-      });
-    } catch (e) {
-      setState(() => _otaError = '$e');
+      opened = await const MethodChannel('globeweigh/app')
+              .invokeMethod<bool>('openInternetPanel') ??
+          false;
+    } catch (_) {}
+    if (!mounted) return;
+    if (!opened) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not open the connection settings on this tablet.'),
+        ),
+      );
+      return;
     }
+    for (final s in const [4, 10, 20]) {
+      Future.delayed(Duration(seconds: s), _syncNetwork);
+    }
+  }
+
+  // The Update screen: with a queued [release] it offers that; without, it checks for one
+  // (and for a patch) itself — the discreet button beside Settings.
+  Future<void> _openUpdate({UpdateInfo? release}) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => UpdateScreen(release: release)),
+    );
+    if (!mounted) return;
+    // Put off from the Update screen: do not throw the prompt straight back up.
+    setState(() => _updateSnoozedUntil =
+        DateTime.now().add(const Duration(minutes: 10)));
+    _checkForUpdate();
   }
 
   @override
@@ -243,10 +292,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       constraints: const BoxConstraints(maxWidth: 520),
                       child: _UpdateOverlay(
                         version: _update?.pendingVersion,
-                        status: _otaStatus,
-                        percent: _otaPercent,
-                        error: _otaError,
-                        onUpdate: _startUpdate,
+                        onUpdate: () => _openUpdate(release: _update),
                         onLater: () => setState(() => _updateSnoozedUntil =
                             DateTime.now().add(const Duration(minutes: 10))),
                       ),
@@ -295,7 +341,13 @@ class _HomeScreenState extends State<HomeScreen> {
                   children: [
                     // Dev-only: flip the running debug build between the local and
                     // PROD API/DB. Hidden entirely in release builds.
-                    if (kDebugMode) _DbSwitch(onChanged: _loadPendingCount),
+                    // The wordmark sits small in the corner, leaving the middle of the
+                    // screen to the location and the way into picking.
+                    const Wordmark(iconSize: 30, fontSize: 18),
+                    if (kDebugMode) ...[
+                      const SizedBox(width: 14),
+                      _DbSwitch(onChanged: _loadPendingCount),
+                    ],
                     const Spacer(),
                     Container(
                       padding: const EdgeInsets.symmetric(
@@ -363,23 +415,24 @@ class _HomeScreenState extends State<HomeScreen> {
                     padding:
                         const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 440),
+                      // The side-by-side styles (Settings > Home screen) want more room.
+                      constraints: BoxConstraints(
+                        maxWidth: switch (HomeStylePref.current.value) {
+                          HomeStyle.original => 560,
+                          HomeStyle.twin => 900,
+                          HomeStyle.rail => 980,
+                        },
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                    const Center(child: Wordmark(iconSize: 64, fontSize: 34)),
                     if (_update != null) ...[
-                      const SizedBox(height: 28),
                       _UpdateBanner(
                         version: _update!.pendingVersion,
-                        status: _otaStatus,
-                        percent: _otaPercent,
-                        error: _otaError,
-                        onUpdate: _startUpdate,
+                        onUpdate: () => _openUpdate(release: _update),
                       ),
                     ] else if (_patch.state.value.showsBanner) ...[
                       // A patch on its way (or waiting on a restart the picker put off).
-                      const SizedBox(height: 28),
                       _PatchBanner(
                         state: _patch.state.value,
                         error: _patch.error,
@@ -387,54 +440,67 @@ class _HomeScreenState extends State<HomeScreen> {
                         onRestart: PatchUpdater.restartApp,
                       ),
                     ],
-                    const SizedBox(height: 48),
-                    ElevatedButton.icon(
-                      icon: const Icon(Icons.local_shipping_outlined, size: 24),
-                      label: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Text('Pending Loads'),
-                          if (_pendingCount != null) ...[
-                            const SizedBox(width: 10),
-                            Container(
-                              constraints: const BoxConstraints(minWidth: 26),
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.28),
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: Text(
-                                '$_pendingCount',
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  fontFamily: 'Poppins',
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
+                    if (_update != null || _patch.state.value.showsBanner)
+                      const SizedBox(height: 24),
+                    // No picking until the tablet has a location: every style gets a
+                    // null "open" then, and greys itself out.
+                    if (HomeStylePref.current.value == HomeStyle.twin)
+                      _TwinTiles(
+                        location: PickLocation.current.value,
+                        onMainYardNetwork: PickLocation.onMainYardNetwork,
+                        mainYardSsid: PickLocation.mainYardSsid,
+                        onChange: _changeLocation,
+                        loads: _pendingLoads,
+                        onOpen: PickLocation.current.value == null
+                            ? null
+                            : () => _openPendingLoads(context),
+                      )
+                    else if (HomeStylePref.current.value == HomeStyle.rail)
+                      _RailBoard(
+                        location: PickLocation.current.value,
+                        onMainYardNetwork: PickLocation.onMainYardNetwork,
+                        mainYardSsid: PickLocation.mainYardSsid,
+                        onChange: _changeLocation,
+                        loads: _pendingLoads,
+                        onOpen: PickLocation.current.value == null
+                            ? null
+                            : (id) => _openPendingLoads(context, loadId: id),
+                      )
+                    else ...[
+                      _LocationCard(
+                        location: PickLocation.current.value,
+                        onMainYardNetwork: PickLocation.onMainYardNetwork,
+                        mainYardSsid: PickLocation.mainYardSsid,
+                        onChange: _changeLocation,
                       ),
-                      style: ElevatedButton.styleFrom(
-                        minimumSize: const Size.fromHeight(60),
-                        textStyle: const TextStyle(
+                      const SizedBox(height: 18),
+                      _PendingButton(
+                        count: _pendingLoads?.length,
+                        onTap: PickLocation.current.value == null
+                            ? null
+                            : () => _openPendingLoads(context),
+                      ),
+                    ],
+                    if (PickLocation.current.value == null) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        'Choose a location before picking. Loads stay locked until you do.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
                           fontFamily: 'Poppins',
-                          fontSize: 17,
-                          fontWeight: FontWeight.w600,
+                          fontSize: 14,
+                          color: Colors.white.withValues(alpha: 0.82),
                         ),
                       ),
-                      onPressed: () => _openPendingLoads(context),
-                    ),
+                    ],
                         ],
                       ),
                     ),
                   ),
                 ),
               ),
-              // Device details bottom-left; Settings (scanner setup) bottom-right.
+              // Device details bottom-left; bottom-right, a quiet "check for update" and
+              // then Settings (scanner setup).
               Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
@@ -442,8 +508,46 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: _DeviceInfoPanel(
                       name: _deviceName,
                       ipAddress: _ipAddress,
+                      remote: AppConfig.isRemote,
                       version: _version,
                       patch: _patch.currentPatch,
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(0, 0, 10, 22),
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.sim_card_outlined, size: 20),
+                      label: const Text('Wi-Fi / SIM'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size(0, 52),
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        side: BorderSide(
+                          color: Colors.white.withValues(alpha: 0.35),
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(26),
+                        ),
+                        textStyle: const TextStyle(
+                          fontFamily: 'Poppins',
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      onPressed: _openInternetPanel,
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(0, 0, 6, 23),
+                    child: IconButton(
+                      tooltip: 'Check for update',
+                      iconSize: 22,
+                      padding: const EdgeInsets.all(14),
+                      icon: const Icon(Icons.system_update_alt),
+                      style: IconButton.styleFrom(
+                        foregroundColor: Colors.white.withValues(alpha: 0.45),
+                      ),
+                      onPressed: () => _openUpdate(),
                     ),
                   ),
                   Padding(
@@ -483,28 +587,16 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-/// Green "update available" card with progress while downloading/installing.
+/// Green "update available" card under the top bar: the way into the Update screen, where
+/// the release downloads, installs and restarts the app.
 class _UpdateBanner extends StatelessWidget {
   final String? version;
-  final OtaStatus? status;
-  final String percent;
-  final String? error;
   final VoidCallback onUpdate;
 
-  const _UpdateBanner({
-    required this.version,
-    required this.status,
-    required this.percent,
-    required this.error,
-    required this.onUpdate,
-  });
-
-  bool get _busy =>
-      status == OtaStatus.DOWNLOADING || status == OtaStatus.INSTALLING;
+  const _UpdateBanner({required this.version, required this.onUpdate});
 
   @override
   Widget build(BuildContext context) {
-    final pct = int.tryParse(percent) ?? 0;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -512,67 +604,31 @@ class _UpdateBanner extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.accent.withValues(alpha: 0.5)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: Row(
         children: [
-          Row(
-            children: [
-              const Icon(Icons.system_update, color: AppColors.accent),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  version != null ? 'Update available — v$version' : 'Update available',
-                  style: const TextStyle(
-                    fontFamily: 'Poppins',
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.white,
-                  ),
-                ),
+          const Icon(Icons.system_update, color: AppColors.accent),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              version != null ? 'Update available — v$version' : 'Update available',
+              style: const TextStyle(
+                fontFamily: 'Poppins',
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: Colors.white,
               ),
-            ],
+            ),
           ),
-          const SizedBox(height: 12),
-          if (status == OtaStatus.DOWNLOADING) ...[
-            ClipRRect(
-              borderRadius: BorderRadius.circular(6),
-              child: LinearProgressIndicator(
-                value: pct / 100.0,
-                minHeight: 8,
-                backgroundColor: Colors.white.withValues(alpha: 0.15),
-                valueColor: const AlwaysStoppedAnimation(AppColors.accent),
-              ),
+          const SizedBox(width: 12),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.accent,
+              foregroundColor: AppColors.navyDeep,
+              minimumSize: const Size(140, 48),
             ),
-            const SizedBox(height: 6),
-            Text('Downloading $pct%',
-                style: TextStyle(
-                    fontFamily: 'Poppins',
-                    fontSize: 13,
-                    color: Colors.white.withValues(alpha: 0.7))),
-          ] else if (status == OtaStatus.INSTALLING) ...[
-            Text('Installing…',
-                style: TextStyle(
-                    fontFamily: 'Poppins',
-                    fontSize: 13,
-                    color: Colors.white.withValues(alpha: 0.7))),
-          ] else ...[
-            if (error != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text('Update failed: $error',
-                    style: const TextStyle(
-                        fontFamily: 'Poppins', fontSize: 13, color: Colors.white)),
-              ),
-            ElevatedButton.icon(
-              icon: const Icon(Icons.download, size: 20),
-              label: Text(error != null ? 'Retry' : 'Update Now'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.accent,
-                minimumSize: const Size.fromHeight(48),
-              ),
-              onPressed: _busy ? null : onUpdate,
-            ),
-          ],
+            onPressed: onUpdate,
+            child: const Text('Update'),
+          ),
         ],
       ),
     );
@@ -581,27 +637,21 @@ class _UpdateBanner extends StatelessWidget {
 
 /// Full-screen, front-and-center update prompt shown over a scrim whenever a
 /// release is queued for this device. Big icon + version + a large Update Now
-/// button; "Later" snoozes it for 10 minutes (it re-appears until installed).
+/// button that opens the Update screen; "Later" snoozes it for 10 minutes (it
+/// re-appears until installed).
 class _UpdateOverlay extends StatelessWidget {
   final String? version;
-  final OtaStatus? status;
-  final String percent;
-  final String? error;
   final VoidCallback onUpdate;
   final VoidCallback onLater;
 
   const _UpdateOverlay({
     required this.version,
-    required this.status,
-    required this.percent,
-    required this.error,
     required this.onUpdate,
     required this.onLater,
   });
 
   @override
   Widget build(BuildContext context) {
-    final pct = int.tryParse(percent) ?? 0;
     return Container(
       padding: const EdgeInsets.fromLTRB(32, 36, 32, 24),
       decoration: BoxDecoration(
@@ -633,10 +683,10 @@ class _UpdateOverlay extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 20),
-          Text(
+          const Text(
             'Update available',
             textAlign: TextAlign.center,
-            style: const TextStyle(
+            style: TextStyle(
               fontFamily: 'Poppins',
               fontSize: 24,
               fontWeight: FontWeight.w700,
@@ -657,79 +707,34 @@ class _UpdateOverlay extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 24),
-          if (status == OtaStatus.DOWNLOADING) ...[
-            ClipRRect(
-              borderRadius: BorderRadius.circular(6),
-              child: LinearProgressIndicator(
-                value: pct / 100.0,
-                minHeight: 10,
-                backgroundColor: Colors.white.withValues(alpha: 0.15),
-                valueColor: const AlwaysStoppedAnimation(AppColors.accent),
+          ElevatedButton.icon(
+            icon: const Icon(Icons.download, size: 24),
+            label: const Text('Update Now'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.accent,
+              foregroundColor: Colors.white,
+              minimumSize: const Size.fromHeight(60),
+              textStyle: const TextStyle(
+                fontFamily: 'Poppins',
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
               ),
             ),
-            const SizedBox(height: 8),
-            Text(
-              'Downloading $pct%',
-              textAlign: TextAlign.center,
-              style: TextStyle(
+            onPressed: onUpdate,
+          ),
+          const SizedBox(height: 8),
+          TextButton(
+            onPressed: onLater,
+            style: TextButton.styleFrom(
+              foregroundColor: Colors.white.withValues(alpha: 0.6),
+              textStyle: const TextStyle(
                 fontFamily: 'Poppins',
                 fontSize: 14,
-                color: Colors.white.withValues(alpha: 0.7),
+                fontWeight: FontWeight.w500,
               ),
             ),
-          ] else if (status == OtaStatus.INSTALLING) ...[
-            Text(
-              'Installing…',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontFamily: 'Poppins',
-                fontSize: 14,
-                color: Colors.white.withValues(alpha: 0.7),
-              ),
-            ),
-          ] else ...[
-            if (error != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Text(
-                  'Update failed: $error',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontFamily: 'Poppins',
-                    fontSize: 13,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ElevatedButton.icon(
-              icon: const Icon(Icons.download, size: 24),
-              label: Text(error != null ? 'Retry Update' : 'Update Now'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.accent,
-                foregroundColor: Colors.white,
-                minimumSize: const Size.fromHeight(60),
-                textStyle: const TextStyle(
-                  fontFamily: 'Poppins',
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              onPressed: onUpdate,
-            ),
-            const SizedBox(height: 8),
-            TextButton(
-              onPressed: onLater,
-              style: TextButton.styleFrom(
-                foregroundColor: Colors.white.withValues(alpha: 0.6),
-                textStyle: const TextStyle(
-                  fontFamily: 'Poppins',
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              child: const Text('Later'),
-            ),
-          ],
+            child: const Text('Later'),
+          ),
         ],
       ),
     );
@@ -965,10 +970,18 @@ class _RestartOverlay extends StatelessWidget {
 class _DeviceInfoPanel extends StatelessWidget {
   final String? name;
   final String? ipAddress;
+  // Off site: talking to the server through the remote connection, not the site network.
+  final bool remote;
   final String? version;
   final int? patch;
 
-  const _DeviceInfoPanel({this.name, this.ipAddress, this.version, this.patch});
+  const _DeviceInfoPanel({
+    this.name,
+    this.ipAddress,
+    this.remote = false,
+    this.version,
+    this.patch,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -981,7 +994,9 @@ class _DeviceInfoPanel extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _row(Icons.smartphone, name ?? '…'),
-            _row(Icons.wifi, ipAddress ?? '…'),
+            remote
+                ? _row(Icons.signal_cellular_alt, 'Remote connection')
+                : _row(Icons.wifi, 'Site network · ${ipAddress ?? '…'}'),
             _row(
               Icons.info_outline,
               version == null
@@ -1138,6 +1153,1079 @@ class _DbSwitchState extends State<_DbSwitch> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// The tablet's picking location, front and centre above Pending Loads: the yard's name in
+/// big letters, how it was decided, and the way to change it. Green for the main yard, amber
+/// for any other, grey and dashed while none is set (picking is locked until one is).
+class _LocationCard extends StatelessWidget {
+  final PickLocationState? location;
+  final bool onMainYardNetwork;
+  final String mainYardSsid;
+  final VoidCallback onChange;
+
+  const _LocationCard({
+    required this.location,
+    required this.onMainYardNetwork,
+    required this.mainYardSsid,
+    required this.onChange,
+  });
+
+  static const Color _amber = Color(0xFFFBBF24);
+  static const Color _unset = Color(0xFFB8C2D1);
+
+  static String _when(DateTime t) {
+    final hm =
+        '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+    final now = DateTime.now();
+    final today = t.year == now.year && t.month == now.month && t.day == now.day;
+    return today ? 'at $hm' : 'on ${t.day}/${t.month} at $hm';
+  }
+
+  // The site Wi-Fi decides while the tablet is on it, so there is nothing to change.
+  static bool isLocked(PickLocationState? loc, bool onMainYardNetwork) =>
+      loc != null && loc.auto && onMainYardNetwork;
+
+  static Color colorFor(PickLocationState? loc) => loc == null
+      ? _unset
+      : loc.auto
+      ? AppColors.success
+      : _amber;
+
+  static String subFor(
+    PickLocationState? loc,
+    bool onMainYardNetwork,
+    String mainYardSsid,
+  ) => loc == null
+      ? 'Choose where this tablet is working'
+      : isLocked(loc, onMainYardNetwork)
+      ? 'Set automatically · on $mainYardSsid Wi-Fi'
+      : loc.auto
+      ? 'Set automatically ${_when(loc.setAt)} · stays until changed'
+      : '${loc.setBy == null ? 'Chosen' : 'Chosen by ${loc.setBy}'} '
+            '${_when(loc.setAt)} · stays until changed';
+
+  @override
+  Widget build(BuildContext context) {
+    final loc = location;
+    final locked = isLocked(loc, onMainYardNetwork);
+    final color = colorFor(loc);
+    final sub = subFor(loc, onMainYardNetwork, mainYardSsid);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(20, 18, 18, 18),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: color, width: 2),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 56,
+            height: 56,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.08),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(Icons.place_outlined, color: color, size: 30),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'PICKING LOCATION',
+                  style: TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 2,
+                    color: Colors.white.withValues(alpha: 0.7),
+                  ),
+                ),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    loc == null ? 'NOT SET' : loc.name.toUpperCase(),
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 34,
+                      fontWeight: FontWeight.w700,
+                      height: 1.2,
+                      color: color,
+                    ),
+                  ),
+                ),
+                Text(
+                  sub,
+                  style: TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    color: Colors.white.withValues(alpha: 0.82),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (!locked) ...[
+            const SizedBox(width: 12),
+            OutlinedButton(
+              onPressed: onChange,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.white,
+                minimumSize: const Size(0, 52),
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                side: BorderSide(color: Colors.white.withValues(alpha: 0.6)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                textStyle: const TextStyle(
+                  fontFamily: 'Poppins',
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              child: Text(loc == null ? 'Choose' : 'Change'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// "Where is this tablet working?" — one big tile per stock location. Returns the one
+/// tapped, or null on Cancel. With no list to show (the server has never been reached) it
+/// offers a retry instead.
+class _LocationDialog extends StatefulWidget {
+  final ApiClient api;
+  const _LocationDialog({required this.api});
+
+  @override
+  State<_LocationDialog> createState() => _LocationDialogState();
+}
+
+class _LocationDialogState extends State<_LocationDialog> {
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // The cached list shows at once; this picks up a location added since.
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    setState(() => _loading = true);
+    await PickLocation.refreshOptions(widget.api);
+    if (mounted) setState(() => _loading = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final options = PickLocation.options;
+    final currentId = PickLocation.current.value?.id;
+    return Dialog(
+      backgroundColor: AppColors.navy,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: Colors.white.withValues(alpha: 0.25)),
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 760),
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Where is this tablet working?',
+                style: TextStyle(
+                  fontFamily: 'Poppins',
+                  fontSize: 24,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'It stays on the location you choose until you change it here, or the '
+                'tablet joins ${PickLocation.mainYardSsid} Wi-Fi.',
+                style: TextStyle(
+                  fontFamily: 'Poppins',
+                  fontSize: 14,
+                  color: Colors.white.withValues(alpha: 0.82),
+                ),
+              ),
+              const SizedBox(height: 20),
+              if (options.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 20),
+                  child: Text(
+                    _loading
+                        ? 'Loading locations…'
+                        : 'Could not load the locations. Check the connection and try again.',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 15,
+                      color: Colors.white,
+                    ),
+                  ),
+                )
+              else
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: LayoutBuilder(
+                      builder: (context, box) {
+                        const gap = 14.0;
+                        final w = (box.maxWidth - gap) / 2;
+                        return Wrap(
+                          spacing: gap,
+                          runSpacing: gap,
+                          children: [
+                            for (final o in options)
+                              SizedBox(
+                                width: w,
+                                child: _tile(o, o.id == currentId),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 20),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  if (options.isEmpty && !_loading)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 12),
+                      child: FilledButton(
+                        onPressed: _refresh,
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(0, 52),
+                        ),
+                        child: const Text('Try again'),
+                      ),
+                    ),
+                  OutlinedButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size(0, 52),
+                      padding: const EdgeInsets.symmetric(horizontal: 26),
+                      side: BorderSide(
+                        color: Colors.white.withValues(alpha: 0.6),
+                      ),
+                    ),
+                    child: const Text('Cancel'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _tile(LocationOption o, bool isCurrent) {
+    return Material(
+      color: Colors.white.withValues(alpha: 0.08),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(
+          color: isCurrent
+              ? _LocationCard._amber
+              : Colors.white.withValues(alpha: 0.28),
+          width: isCurrent ? 2 : 1,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => Navigator.of(context).pop(o),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 22),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      o.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontFamily: 'Poppins',
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                  if (isCurrent) ...[
+                    const SizedBox(width: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _LocationCard._amber,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: const Text(
+                        'CURRENT',
+                        style: TextStyle(
+                          fontFamily: 'Poppins',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.navy,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                o.isMainYard
+                    ? 'Set automatically on ${PickLocation.mainYardSsid} Wi-Fi'
+                    : 'Off site',
+                style: TextStyle(
+                  fontFamily: 'Poppins',
+                  fontSize: 13,
+                  color: Colors.white.withValues(alpha: 0.82),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Shared pieces of the load preview (a row per load: trailer, haulier, pallets picked),
+/// used by the Twin tiles style.
+class _PendingPanel {
+  _PendingPanel._();
+
+  static TextStyle _line(Color c) => TextStyle(
+    fontFamily: 'Poppins',
+    fontSize: 13,
+    fontWeight: FontWeight.w500,
+    color: c,
+  );
+
+  static Widget preview(PendingLoad l, Color fg, Color soft) {
+    final trailer = (l.trailerNo ?? '').trim();
+    final haulier = (l.haulierName ?? '').trim();
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2.5),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 58,
+            child: Text(
+              trailer.isEmpty ? '—' : trailer,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: 'Poppins',
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: fg,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              haulier.isEmpty ? 'No haulier' : haulier,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: _line(soft),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            '${l.pickedPallets}/${l.totalPallets}',
+            style: TextStyle(
+              fontFamily: 'Poppins',
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: fg,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Style "Twin tiles": the location and Pending Loads as two equal tiles side by side —
+/// the location outlined, Pending Loads filled with a preview of the loads and a white
+/// "Start picking" bar.
+class _TwinTiles extends StatelessWidget {
+  final PickLocationState? location;
+  final bool onMainYardNetwork;
+  final String mainYardSsid;
+  final VoidCallback onChange;
+  final List<PendingLoad>? loads;
+  final VoidCallback? onOpen;
+
+  const _TwinTiles({
+    required this.location,
+    required this.onMainYardNetwork,
+    required this.mainYardSsid,
+    required this.onChange,
+    required this.loads,
+    required this.onOpen,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final loc = location;
+    final locked = _LocationCard.isLocked(loc, onMainYardNetwork);
+    final color = _LocationCard.colorFor(loc);
+    final enabled = onOpen != null;
+    final fg = enabled ? Colors.white : Colors.white.withValues(alpha: 0.55);
+    final soft = Colors.white.withValues(alpha: enabled ? 0.88 : 0.45);
+    final rows = loads;
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: Container(
+              padding: const EdgeInsets.all(22),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.06),
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(color: color, width: 2),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: _roundIcon(Icons.place_outlined, color),
+                  ),
+                  const SizedBox(height: 14),
+                  _caps('PICKING LOCATION', Colors.white.withValues(alpha: 0.7)),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      loc == null ? 'NOT SET' : loc.name.toUpperCase(),
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontFamily: 'Poppins',
+                        fontSize: 40,
+                        fontWeight: FontWeight.w700,
+                        height: 1.2,
+                        color: color,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    _LocationCard.subFor(loc, onMainYardNetwork, mainYardSsid),
+                    style: TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: Colors.white.withValues(alpha: 0.82),
+                    ),
+                  ),
+                  const Spacer(),
+                  const SizedBox(height: 16),
+                  if (!locked)
+                    OutlinedButton(
+                      onPressed: onChange,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size.fromHeight(52),
+                        side: BorderSide(
+                          color: Colors.white.withValues(alpha: 0.6),
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        textStyle: const TextStyle(
+                          fontFamily: 'Poppins',
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      child: Text(
+                        loc == null ? 'Choose location' : 'Change location',
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 20),
+          Expanded(
+            child: Material(
+              color: enabled
+                  ? AppColors.primaryHover
+                  : Colors.white.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(22),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: onOpen,
+                child: Padding(
+                  padding: const EdgeInsets.all(22),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          _roundIcon(Icons.local_shipping_outlined, fg),
+                          const SizedBox(width: 14),
+                          Expanded(child: _caps('PENDING LOADS', soft)),
+                          Text(
+                            rows == null ? '…' : '${rows.length}',
+                            style: TextStyle(
+                              fontFamily: 'Poppins',
+                              fontSize: 52,
+                              fontWeight: FontWeight.w700,
+                              height: 1,
+                              color: fg,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Divider(
+                        height: 1,
+                        color: Colors.white.withValues(alpha: 0.35),
+                      ),
+                      const SizedBox(height: 10),
+                      if (rows == null)
+                        Text('Loading…', style: _PendingPanel._line(soft))
+                      else if (rows.isEmpty)
+                        Text(
+                          'No loads waiting',
+                          style: _PendingPanel._line(soft),
+                        )
+                      else ...[
+                        for (final l in rows.take(3))
+                          _PendingPanel.preview(l, fg, soft),
+                        if (rows.length > 3)
+                          Text(
+                            '+ ${rows.length - 3} more',
+                            style: _PendingPanel._line(soft),
+                          ),
+                      ],
+                      const Spacer(),
+                      const SizedBox(height: 16),
+                      Container(
+                        height: 52,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: enabled
+                              ? Colors.white
+                              : Colors.white.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Text(
+                          enabled ? 'Start picking' : 'Locked',
+                          style: TextStyle(
+                            fontFamily: 'Poppins',
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                            color: enabled ? const Color(0xFF0A4F96) : fg,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static Widget _roundIcon(IconData icon, Color color) => Container(
+    width: 52,
+    height: 52,
+    decoration: BoxDecoration(
+      color: Colors.white.withValues(alpha: 0.12),
+      shape: BoxShape.circle,
+    ),
+    child: Icon(icon, color: color, size: 28),
+  );
+
+  static Widget _caps(String text, Color color) => Text(
+    text,
+    style: TextStyle(
+      fontFamily: 'Poppins',
+      fontSize: 12,
+      fontWeight: FontWeight.w600,
+      letterSpacing: 2,
+      color: color,
+    ),
+  );
+}
+
+/// Style "Location rail": a narrow green location column on the left and the loads
+/// themselves on the right — each one a row to tap, which goes straight into that load.
+class _RailBoard extends StatelessWidget {
+  final PickLocationState? location;
+  final bool onMainYardNetwork;
+  final String mainYardSsid;
+  final VoidCallback onChange;
+  final List<PendingLoad>? loads;
+
+  /// Opens Pending Loads — on [loadId] when given. Null while picking is locked.
+  final void Function(int? loadId)? onOpen;
+
+  const _RailBoard({
+    required this.location,
+    required this.onMainYardNetwork,
+    required this.mainYardSsid,
+    required this.onChange,
+    required this.loads,
+    required this.onOpen,
+  });
+
+  static const int _shown = 4;
+  static const Color _mainGreen = Color(0xFF14532D);
+  static const Color _otherAmber = Color(0xFF713F12);
+
+  @override
+  Widget build(BuildContext context) {
+    final loc = location;
+    final locked = _LocationCard.isLocked(loc, onMainYardNetwork);
+    final enabled = onOpen != null;
+    final rows = loads;
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            width: 250,
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: loc == null
+                  ? Colors.white.withValues(alpha: 0.10)
+                  : loc.auto
+                  ? _mainGreen
+                  : _otherAmber,
+              borderRadius: BorderRadius.circular(22),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Icon(
+                    Icons.place_outlined,
+                    color: Colors.white,
+                    size: 30,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                _TwinTiles._caps(
+                  'PICKING LOCATION',
+                  Colors.white.withValues(alpha: 0.85),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  loc == null ? 'NOT SET' : loc.name.toUpperCase(),
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 32,
+                    fontWeight: FontWeight.w700,
+                    height: 1.12,
+                    color: Colors.white,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  _LocationCard.subFor(loc, onMainYardNetwork, mainYardSsid),
+                  style: TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    color: Colors.white.withValues(alpha: 0.88),
+                  ),
+                ),
+                const Spacer(),
+                const SizedBox(height: 16),
+                if (!locked)
+                  OutlinedButton(
+                    onPressed: onChange,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size.fromHeight(52),
+                      side: BorderSide(
+                        color: Colors.white.withValues(alpha: 0.7),
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      textStyle: const TextStyle(
+                        fontFamily: 'Poppins',
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    child: Text(loc == null ? 'Choose' : 'Change'),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 20),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    const Text(
+                      'Pending Loads',
+                      style: TextStyle(
+                        fontFamily: 'Poppins',
+                        fontSize: 24,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        rows == null
+                            ? 'Loading…'
+                            : !enabled
+                            ? 'Choose a location to unlock'
+                            : rows.isEmpty
+                            ? 'None waiting'
+                            : '${rows.length} waiting · tap a load to pick it',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: 'Poppins',
+                          fontSize: 14,
+                          color: Colors.white.withValues(alpha: 0.82),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                for (final l in (rows ?? const <PendingLoad>[]).take(_shown))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: _loadRow(l, enabled),
+                  ),
+                const Spacer(),
+                ElevatedButton(
+                  onPressed: enabled ? () => onOpen!(null) : null,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primaryHover,
+                    foregroundColor: Colors.white,
+                    disabledBackgroundColor: Colors.white.withValues(
+                      alpha: 0.10,
+                    ),
+                    disabledForegroundColor: Colors.white.withValues(
+                      alpha: 0.55,
+                    ),
+                    minimumSize: const Size.fromHeight(54),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    textStyle: const TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  child: Text(
+                    !enabled
+                        ? 'Locked'
+                        : rows == null || rows.length <= _shown
+                        ? 'Open Pending Loads'
+                        : 'View all ${rows.length} loads',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _loadRow(PendingLoad l, bool enabled) {
+    final trailer = (l.trailerNo ?? '').trim();
+    final haulier = (l.haulierName ?? '').trim();
+    final dim = enabled ? 1.0 : 0.5;
+    return Material(
+      color: Colors.white.withValues(alpha: 0.08),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: Colors.white.withValues(alpha: 0.25)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: enabled ? () => onOpen!(l.id) : null,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 64,
+                child: Text(
+                  trailer.isEmpty ? '—' : trailer,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white.withValues(alpha: dim),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Text(
+                  haulier.isEmpty ? 'No haulier' : haulier,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 15,
+                    color: Colors.white.withValues(alpha: 0.85 * dim),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              SizedBox(
+                width: 110,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    value: l.progress,
+                    minHeight: 8,
+                    backgroundColor: Colors.white.withValues(alpha: 0.18),
+                    valueColor: const AlwaysStoppedAnimation(AppColors.success),
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 62,
+                child: Text(
+                  '${l.pickedPallets}/${l.totalPallets}',
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white.withValues(alpha: dim),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A small, untappable picture of the home screen's middle panels in [style] — the real
+/// widgets, drawn with sample data and scaled down — for Settings > Home screen, so a style
+/// can be judged before it is chosen.
+class HomeStylePreview extends StatelessWidget {
+  final HomeStyle style;
+  const HomeStylePreview({super.key, required this.style});
+
+  static final _location = PickLocationState(
+    id: 0,
+    name: 'Main Yard',
+    auto: true,
+    setAt: DateTime(2026, 1, 1, 7, 45),
+  );
+
+  static const _loads = [
+    PendingLoad(
+      id: 1,
+      isOutgoing: true,
+      weightIn: 0,
+      trailerNo: 'TL5',
+      haulierName: 'BD Refrigerated Ltd',
+      pickedPallets: 2,
+      totalPallets: 3,
+    ),
+    PendingLoad(
+      id: 2,
+      isOutgoing: true,
+      weightIn: 0,
+      trailerNo: 'TL12',
+      haulierName: 'McBurney Transport',
+      pickedPallets: 0,
+      totalPallets: 26,
+    ),
+    PendingLoad(
+      id: 3,
+      isOutgoing: true,
+      weightIn: 0,
+      trailerNo: 'EV3',
+      haulierName: 'Evergreen',
+      pickedPallets: 14,
+      totalPallets: 22,
+    ),
+    PendingLoad(
+      id: 4,
+      isOutgoing: true,
+      weightIn: 0,
+      trailerNo: 'TL8',
+      haulierName: 'Surefreight',
+      pickedPallets: 0,
+      totalPallets: 18,
+    ),
+    PendingLoad(
+      id: 5,
+      isOutgoing: true,
+      weightIn: 0,
+      trailerNo: 'TL2',
+      haulierName: 'Montgomery Transport',
+      pickedPallets: 0,
+      totalPallets: 24,
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final (double width, Widget panels) = switch (style) {
+      HomeStyle.twin => (
+        900,
+        _TwinTiles(
+          location: _location,
+          onMainYardNetwork: false,
+          mainYardSsid: PickLocation.mainYardSsid,
+          onChange: () {},
+          loads: _loads,
+          onOpen: () {},
+        ),
+      ),
+      HomeStyle.rail => (
+        980,
+        _RailBoard(
+          location: _location,
+          onMainYardNetwork: false,
+          mainYardSsid: PickLocation.mainYardSsid,
+          onChange: () {},
+          loads: _loads,
+          onOpen: (_) {},
+        ),
+      ),
+      HomeStyle.original => (
+        560,
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _LocationCard(
+              location: _location,
+              onMainYardNetwork: false,
+              mainYardSsid: PickLocation.mainYardSsid,
+              onChange: () {},
+            ),
+            const SizedBox(height: 18),
+            _PendingButton(count: _loads.length, onTap: () {}),
+          ],
+        ),
+      ),
+    };
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.navy,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      // A picture, not a control: nothing in it takes a tap or is read out.
+      child: ExcludeSemantics(
+        child: IgnorePointer(
+          child: FittedBox(
+            fit: BoxFit.contain,
+            child: SizedBox(width: width, child: panels),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The "Original" style's way into picking: one big button with the truck, "Pending Loads"
+/// and the count. Greyed and untappable while the tablet has no location.
+class _PendingButton extends StatelessWidget {
+  final int? count;
+  final VoidCallback? onTap;
+
+  const _PendingButton({required this.count, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return ElevatedButton.icon(
+      icon: const Icon(Icons.local_shipping_outlined, size: 40),
+      label: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text('Pending Loads'),
+          if (count != null) ...[
+            const SizedBox(width: 16),
+            Container(
+              constraints: const BoxConstraints(minWidth: 44),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.28),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Text(
+                '$count',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontFamily: 'Poppins',
+                  fontSize: 24,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+      style: ElevatedButton.styleFrom(
+        minimumSize: const Size.fromHeight(120),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        textStyle: const TextStyle(
+          fontFamily: 'Poppins',
+          fontSize: 28,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      onPressed: onTap,
     );
   }
 }

@@ -55,20 +55,23 @@ export default function CurrentStockPanel() {
   const [histTo, setHistTo] = useState(todayInput());
   // Click a product in the stock grid to filter the history to it (click again to clear).
   const [historyProduct, setHistoryProduct] = useState<{ productId: number; label: string } | null>(null);
+  // Pallet history is filtered to the product by the API (the feed is capped, so a
+  // filter over the capped list would lose the product's older movements).
+  const histProductId = historyProduct?.productId;
   const [noteOpen, setNoteOpen] = useState(false); // Bags view: the Add Note dialog
   const [viewNote, setViewNote] = useState<StockMovement | null>(null); // the note being read
 
   // Live feed: silently re-poll the movement list every 10s while the tab is open.
   useEffect(() => {
     const id = window.setInterval(() => {
-      (bags ? getBagHistory(histFrom, histTo) : getStockHistory(histFrom, histTo))
+      (bags ? getBagHistory(histFrom, histTo) : getStockHistory(histFrom, histTo, histProductId))
         .then(setHistory)
         .catch(() => {
           /* transient — next tick retries */
         });
     }, 10_000);
     return () => window.clearInterval(id);
-  }, [bags, histFrom, histTo]);
+  }, [bags, histFrom, histTo, histProductId]);
 
   async function refresh(locId: number) {
     setLoading(true);
@@ -81,7 +84,7 @@ export default function CurrentStockPanel() {
         const [summary, locCounts, hist] = await Promise.all([
           getStockSummary(locId > 0 ? locId : undefined),
           getStockLocationCounts(),
-          getStockHistory(histFrom, histTo),
+          getStockHistory(histFrom, histTo, histProductId),
         ]);
         setRows(summary);
         setCounts(locCounts);
@@ -99,7 +102,7 @@ export default function CurrentStockPanel() {
   useEffect(() => {
     void refresh(locationId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, locationId, histFrom, histTo]);
+  }, [view, locationId, histFrom, histTo, histProductId]);
 
   function switchView(next: StockView) {
     if (next === view) return;

@@ -1,3 +1,4 @@
+import DeliveryText from "../../components/DeliveryText";
 import { SalesOrderRow } from "../../api/salesOrders";
 import Highlight from "../../components/Highlight";
 import { StatusPill, ago, dayLabel, gbp, isDraft, titleCase } from "./myOrdersShared";
@@ -124,7 +125,7 @@ export default function MyOrdersBoard({ orders, term, pallets, value, busy, onOp
                       <span>
                         {pallets(o)} pallets · {gbp(value(o))}
                       </span>
-                      <span>{dayLabel(o.deliveryDate)}</span>
+                      <span><DeliveryText text={dayLabel(o.deliveryDate, o.deliveryIsWeek)} /></span>
                     </div>
                     {o.status === "returned" && <div className="mob-note">{o.officeNote || "No reason given."}</div>}
                     <div className="mob-foot">

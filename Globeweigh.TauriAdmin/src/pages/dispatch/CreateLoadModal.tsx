@@ -1,3 +1,4 @@
+import DeliveryText from "../../components/DeliveryText";
 import { useEffect, useMemo, useState } from "react";
 import Modal from "../../components/Modal";
 import DataTable, { Column } from "../../components/DataTable";
@@ -11,7 +12,7 @@ import {
   getOpenOrders,
 } from "../../api/dispatch";
 import { getHauliers, HaulierRow } from "../../api/hauliers";
-import { fmtDate, toDateInput } from "../../format";
+import { fmtDelivery, toDateInput } from "../../format";
 import styles from "../../widgets/DetailPanel.module.css";
 import { cx } from "../../widgets/DetailPanel";
 import EmailsGrid, { EmailParty } from "./EmailsGrid";
@@ -201,8 +202,8 @@ export default function CreateLoadModal({ loadId, onClose }: Props) {
     {
       key: "deliveryDate",
       header: "Delivery",
-      width: 90,
-      render: (r) => (r.deliveryDate ? fmtDate(r.deliveryDate) : "ASAP"),
+      width: 118, // a date plus its W/C badge
+      render: (r) => <DeliveryText text={fmtDelivery(r.deliveryDate, r.deliveryIsWeek)} />,
     },
   ];
 

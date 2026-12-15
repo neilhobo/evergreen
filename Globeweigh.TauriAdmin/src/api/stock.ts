@@ -14,9 +14,10 @@ export interface StockLocation { id:number; name:string|null; }
 // Takes and transfers share this grid: transfers (isTransfer) move counts
 // fromLocationName -> locationName and can only be deleted, never edited/made current.
 export interface StockTake { id:number; dateCreated:string; dateCompleted:string|null; dateMadeCurrentStock:string|null; createdBy:string|null; locationId:number|null; locationName:string|null; isTransfer:boolean; fromLocationName:string|null; productCount:number; palletCount:number; }
-export interface StockTakeItem { id:number; productId:number; gtin:string|null; description:string|null; size:number|null; upp:number|null; palletCount:number; }
+export interface StockTakeItem { id:number; productId:number; gtin:string|null; description:string|null; size:number|null; upp:number|null; palletCount:number; notCounted:boolean; }
 export interface StockTakeDetail extends StockTake { items: StockTakeItem[]; }
-export interface StockTakeItemInput { productId:number; palletCount:number; }
+// notCounted: a 0 line added by "Zero all other products" (the product was not counted).
+export interface StockTakeItemInput { productId:number; palletCount:number; notCounted?:boolean; }
 
 export const getStockLocations = () => apiGet<StockLocation[]>(`/stock/locations`);
 
@@ -24,8 +25,10 @@ export const getStockLocations = () => apiGet<StockLocation[]>(`/stock/locations
 // (-1) and transfers (0, net-zero moves between locations). productId is null on
 // whole-take rows.
 export interface StockMovement { id:string; date:string|null; type:string; productId:number|null; description:string|null; size:number|null; reference:string; qty:number; direction:number; note?:string|null; }
-export const getStockHistory = (from: string, to: string) =>
-  apiGet<StockMovement[]>(`/stock/history?from=${from}&to=${to}`);
+// productId narrows the feed to one product ON THE SERVER — the feed is capped, so
+// filtering the capped list in the UI loses that product's older movements.
+export const getStockHistory = (from: string, to: string, productId?: number) =>
+  apiGet<StockMovement[]>(`/stock/history?from=${from}&to=${to}${productId != null ? `&productId=${productId}` : ""}`);
 
 // Sidebar counts for Current Stock: All = real in-stock pallets; per location = its
 // standing counts (latest made-current take's pallet total, 0 if none applied).
@@ -38,6 +41,12 @@ export const createStockTake = (locationId: number, items: StockTakeItemInput[])
   apiPost<StockTake>(`/stock/takes`, { locationId, items });
 export const updateStockTake = (id: number, locationId: number, items: StockTakeItemInput[]) =>
   apiPut<StockTake>(`/stock/takes/${id}`, { locationId, items });
+// A made-current take as a variance report: what its location held just before the take
+// (systemBefore) against what was counted. isEstimated = the take predates the recorded
+// figure, so systemBefore is rebuilt; broughtBack null = not recorded for that take.
+export interface StockTakeReportRow { productId:number; gtin:string|null; description:string|null; size:number|null; upp:number|null; systemBefore:number; counted:number; notCounted:boolean; }
+export interface StockTakeReport { id:number; locationName:string|null; createdBy:string|null; dateCreated:string; dateMadeCurrentStock:string|null; isEstimated:boolean; markedOut:number; broughtBack:number|null; palletsCreated:number; rows:StockTakeReportRow[]; }
+export const getStockTakeReport = (id: number) => apiGet<StockTakeReport>(`/stock/takes/${id}/report`);
 export const deleteStockTake = (id: number) => request<void>("DELETE", `/stock/takes/${id}`);
 
 // Move counted stock between locations (counts-only; pallet in/out state untouched).

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import DeliveryText from "../../components/DeliveryText";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import DataTable, { Column } from "../../components/DataTable";
 import Highlight from "../../components/Highlight";
 import { confirmDialog, messageDialog } from "../../components/confirmDialog";
@@ -160,13 +161,32 @@ export default function MyOrdersPage(_props: { user: AdminUserDto }) {
 
   useEffect(() => {
     void refresh();
-    getProducts()
+    // Deleted products too: an old order still has to show their names.
+    getProducts(0, true)
       .then(setProducts)
       .catch(() => setProducts([]));
     // The office moves orders on (approves, returns, loads, dispatches): keep the list current.
     const t = window.setInterval(() => void refresh(), 60000);
     return () => window.clearInterval(t);
   }, [refresh]);
+
+  // A product added since this page opened (an order can arrive with one, from the phone or another
+  // PC) would show as "#id": read the products again, once per unknown id so a bad id cannot loop.
+  const productsLoaded = useRef(false);
+  const retriedProductIds = useRef(new Set<number>());
+  useEffect(() => {
+    if (products.length) productsLoaded.current = true;
+    if (!productsLoaded.current) return;
+    const known = new Set(products.map((p) => p.id));
+    const unknown = orders
+      .flatMap((o) => o.items.map((i) => i.productId))
+      .filter((id) => !known.has(id) && !retriedProductIds.current.has(id));
+    if (!unknown.length) return;
+    unknown.forEach((id) => retriedProductIds.current.add(id));
+    getProducts(0, true)
+      .then(setProducts)
+      .catch(() => undefined);
+  }, [orders, products]);
 
   const selected = orders.find((o) => o.id === selectedId) ?? null;
 
@@ -489,7 +509,7 @@ export default function MyOrdersPage(_props: { user: AdminUserDto }) {
                       </span>
                     ) : (
                       <span className="mo-li-meta mo-li-date" title="Delivery">
-                        {dayLabel(o.deliveryDate)}
+                        <DeliveryText text={dayLabel(o.deliveryDate, o.deliveryIsWeek)} />
                       </span>
                     )}
                   </button>
@@ -547,8 +567,9 @@ export default function MyOrdersPage(_props: { user: AdminUserDto }) {
                         {selected.addressText ? selected.addressText.split("\n").slice(0, 3).join(", ") : "No address"}
                       </div>
                       <div className="mo-head-sub">
-                        Delivery <b>{dayLabel(selected.deliveryDate)}</b> · PO <b>{selected.poNumber || "—"}</b>
+                        Delivery <b>{dayLabel(selected.deliveryDate, selected.deliveryIsWeek)}</b> · PO <b>{selected.poNumber || "—"}</b>
                         {selected.hasPos && <span className="mo-pos">POS board</span>}
+                        {selected.aprilPayment && <span className="mo-pos mo-april">April payment</span>}
                       </div>
                     </div>
                   </div>

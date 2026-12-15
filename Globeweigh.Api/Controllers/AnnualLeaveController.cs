@@ -12,14 +12,12 @@ namespace Globeweigh.Api.Controllers;
 // requests and their approval, the calendar, the company days and the categories. The sums are
 // Services/LeaveCalculator.cs; the tables, Data/Migrations/AddAnnualLeaveTables.sql.
 //
-// Staged (FeatureFlag AnnualLeave): while it is off only the super-admin gets in; once it is on,
-// office admins do too. Refused here, not just hidden from the menu.
+// For office admins and the super-admin. Refused here, not just hidden from the menu.
 [ApiController]
 [Authorize]
 [Route("api/annual-leave")]
 public class AnnualLeaveController : ControllerBase
 {
-    private const string Feature = "AnnualLeave";
     // eUserRole: GlobeweighAdmin 1, OfficeAdmin 2 — the roles that manage leave once released.
     private static readonly int[] ManagerRoles = { 1, 2 };
     // eUserType.Touch — passcode-only users, never approvers.
@@ -41,8 +39,6 @@ public class AnnualLeaveController : ControllerBase
     private async Task<bool> CanManageAsync(CancellationToken ct)
     {
         if (await this.IsSuperAdminAsync(_db, ct)) return true;
-        var on = await _db.Set<FeatureFlagEntity>().AsNoTracking().AnyAsync(f => f.Name == Feature && f.Enabled, ct);
-        if (!on) return false;
         var id = this.GetUserId();
         return await _db.GlobeweighUsers.AsNoTracking().AnyAsync(u => u.Id == id && u.DateDeleted == null && ManagerRoles.Contains(u.RoleId), ct)
             || await _db.Set<UserRoleEntity>().AsNoTracking().AnyAsync(r => r.UserId == id && ManagerRoles.Contains(r.RoleId), ct);

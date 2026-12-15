@@ -36,9 +36,9 @@ public static class StockDepletion
         // shipped — depleting it here would write off pallets still sitting in the yard.
         var picked = await db.Set<DispatchOrderPickedEntity>().AsNoTracking()
             .Where(p => p.DispatchOrderId == orderId && p.DateDeleted == null)
-            .GroupBy(p => p.ProductId)
-            .Select(g => new { ProductId = g.Key, Count = g.Count() })
-            .ToDictionaryAsync(g => g.ProductId, g => g.Count, ct);
+            .GroupBy(p => new { p.ProductId, p.LocationId })
+            .Select(g => new { g.Key.ProductId, g.Key.LocationId, Count = g.Count() })
+            .ToListAsync(ct);
 
         foreach (var it in items)
         {
@@ -48,7 +48,13 @@ public static class StockDepletion
             // Picked is the truth (what physically left). A line with no picks depletes
             // nothing; the ordered quantity is only used when the WHOLE order was
             // dispatched without picking (manual/legacy path).
-            var qty = picked.Count > 0 ? picked.GetValueOrDefault(it.ProductId) : (int)Math.Ceiling(it.Ordered);
+            // Per location the picks were made at (null: a pick with no location, or the
+            // no-picks fallback).
+            var byLocation = picked.Count > 0
+                ? picked.Where(p => p.ProductId == it.ProductId)
+                    .Select(p => (p.LocationId, p.Count)).ToList()
+                : new List<(int? LocationId, int Count)> { (null, (int)Math.Ceiling(it.Ordered)) };
+            var qty = byLocation.Sum(l => l.Count);
             db.Add(new StockHistory
             {
                 EntityId = orderId,
@@ -58,16 +64,24 @@ public static class StockDepletion
                 DateCreated = now,
             });
 
-            // Deplete oldest-first (FIFO) among the product's in-stock pallets.
-            if (qty > 0 && it.Gtin13 != null)
+            // Deplete oldest-first (FIFO) among the product's in-stock pallets — taking them
+            // from the yard the tablet was picking at first, so each location's count drops
+            // by what left it. If that yard's count has run out the rest comes off pallets
+            // with no location, then any other, so the product's total is always right.
+            if (it.Gtin13 == null) continue;
+            foreach (var (locationId, count) in byLocation)
             {
+                if (count <= 0) continue;
+                var loc = locationId ?? 0; // 0 = no preference: plain oldest-first, as before
                 await db.Database.ExecuteSqlInterpolatedAsync($@"
 UPDATE cp SET DateOutOfStock = {now}, OutOfStockMethod = 'Dispatch'
 FROM dbo.CodicoPallet cp
-JOIN (SELECT id, ROW_NUMBER() OVER (ORDER BY DateCreated ASC, id ASC) AS rn
+JOIN (SELECT id, ROW_NUMBER() OVER (ORDER BY
+          CASE WHEN {loc} = 0 OR LocationId = {loc} THEN 0 WHEN LocationId IS NULL THEN 1 ELSE 2 END,
+          DateCreated ASC, id ASC) AS rn
       FROM dbo.CodicoPallet
       WHERE Code13 = {it.Gtin13} AND DateOutOfStock IS NULL) r ON r.id = cp.id
-WHERE r.rn <= {qty}", ct);
+WHERE r.rn <= {count}", ct);
             }
         }
     }

@@ -17,6 +17,9 @@ namespace Globeweigh.Api.Controllers;
 /// </summary>
 [ApiController]
 [AllowAnonymous]
+// Through the Cloudflare tunnel (a tablet off site on 4G) every call needs the tablet's
+// device key or a signed-in user — see Services/TabletAccess.cs.
+[SiteOrTablet]
 [Route("api/picking")]
 public class PickingController : ControllerBase
 {
@@ -50,6 +53,25 @@ public class PickingController : ControllerBase
     private string PhotosRoot =>
         _config["Picking:PhotosPath"]
         ?? throw new InvalidOperationException("Picking:PhotosPath is not configured.");
+
+    // GET /api/picking/locations — the stock locations a tablet can be working at, which of
+    // them is the main yard, and the Wi-Fi name that means "main yard" (the app sets itself
+    // to the main yard whenever it is on that network).
+    [HttpGet("locations")]
+    public async Task<ActionResult<PickingLocationsDto>> Locations(CancellationToken ct = default)
+    {
+        var mainName = _config["Picking:MainYardLocationName"] ?? "Main Yard";
+        var rows = await _db.Set<StockLocation>().AsNoTracking()
+            .Where(l => l.DateDeleted == null && l.LocationName != null && l.LocationName != "")
+            .Select(l => new { l.Id, Name = l.LocationName! })
+            .ToListAsync(ct);
+        return new PickingLocationsDto(
+            _config["Picking:MainYardSsid"] ?? "EVG-CORP",
+            rows.Select(l => new PickingLocationDto(l.Id, l.Name.Trim(),
+                    string.Equals(l.Name.Trim(), mainName, StringComparison.OrdinalIgnoreCase)))
+                .OrderByDescending(l => l.IsMainYard).ThenBy(l => l.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList());
+    }
 
     // GET /api/picking/pending — the dispatch "Pending" list: weighbridge records that
     // have been weighed in (DateWeightIn set) and are awaiting weigh-out. Same query the
@@ -443,6 +465,7 @@ public class PickingController : ControllerBase
             DateDeleted = null,
             DeletedById = 0,
             IsNoScan = false,
+            LocationId = TabletAccess.LocationFrom(Request),
             IsWeightEstimated = weightEstimated,
         };
         _db.Set<DispatchOrderPickedEntity>().Add(row);
@@ -522,6 +545,7 @@ public class PickingController : ControllerBase
             DateDeleted = null,
             DeletedById = 0,
             IsNoScan = true,
+            LocationId = TabletAccess.LocationFrom(Request),
             IsWeightEstimated = true,
         };
         _db.Set<DispatchOrderPickedEntity>().Add(row);
@@ -539,12 +563,18 @@ public class PickingController : ControllerBase
     // pick/delete with the returned PickedId.
     // The picker enters the load's density (kg/m³) first; it is saved on the order line
     // (DispatchOrderItem.Density) in the same save as the pick.
+    // The office never knows a bulk load's volume up front and books the line as 1, so the
+    // picker also enters the m³ that actually went on: it replaces the line's Quantity in the
+    // same save (audited as an order edit in the picker's name). Optional only so an app
+    // from before the quantity box still marks the line.
     [HttpPost("pick/mark")]
     public async Task<ActionResult<PickResultDto>> MarkPicked(
         [FromBody] MarkPickedRequest req, CancellationToken ct = default)
     {
         if (req.Density is not > 0 || req.Density > 9999999.99m)
             return BadRequest(new { message = "Enter a density greater than zero." });
+        if (req.Quantity != null && (req.Quantity <= 0 || req.Quantity > 99999999.99m))
+            return BadRequest(new { message = "Enter a quantity greater than zero." });
         await ActAsAsync(req.UserId, ct);
         var order = await _db.Set<DispatchOrderEntity>().AsNoTracking()
             .FirstOrDefaultAsync(o => o.Id == req.OrderId && o.WeighbridgeRecordId == req.RecordId
@@ -587,11 +617,13 @@ public class PickingController : ControllerBase
             DateDeleted = null,
             DeletedById = 0,
             IsNoScan = false,
+            LocationId = TabletAccess.LocationFrom(Request),
             IsWeightEstimated = false,
         };
         _db.Set<DispatchOrderPickedEntity>().Add(row);
         var item = await _db.Set<DispatchOrderItemEntity>().FirstAsync(i => i.Id == line.Id, ct);
         item.Density = decimal.Round(req.Density!.Value, 2);
+        if (req.Quantity != null) item.Quantity = decimal.Round(req.Quantity.Value, 2);
         await _db.SaveChangesAsync(ct);
 
         return new PickResultDto("ok", line.OrderId, line.OrderNo, line.ProductId,
@@ -864,6 +896,8 @@ public class PickingController : ControllerBase
             .ToListAsync(ct);
 
     // GET /api/picking/photos/{photoId} — stream a photo's bytes (for viewing).
+    // Open off site as well: the office web app shows it in an <img>, which sends no token.
+    [OpenOffSite]
     [HttpGet("photos/{photoId:int}")]
     public async Task<IActionResult> LoadPhoto(int photoId, CancellationToken ct = default)
     {
@@ -1138,7 +1172,11 @@ public record ConfirmTrailerRequest(int? UserId);
 public record PosPickRequest(int RecordId, int OrderId, int? UserId = null);
 
 /// <summary>Mark a cubic meter line picked, with the density (kg/m³) the picker entered.</summary>
-public record MarkPickedRequest(int RecordId, int OrderId, int ProductId, decimal? Density, int? UserId = null);
+public record PickingLocationDto(int Id, string Name, bool IsMainYard);
+public record PickingLocationsDto(string MainYardSsid, List<PickingLocationDto> Locations);
+
+public record MarkPickedRequest(int RecordId, int OrderId, int ProductId, decimal? Density, int? UserId = null,
+    decimal? Quantity = null);
 
 /// <summary>The trailer number a picker typed after answering NO to the load's one.</summary>
 public record ChangeTrailerRequest(int? UserId, string? TrailerNo);

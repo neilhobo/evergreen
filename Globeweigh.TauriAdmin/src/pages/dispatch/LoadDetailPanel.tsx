@@ -9,7 +9,7 @@ import DeliveryNoteModal from "../completed-orders/DeliveryNoteModal";
 import SendLoadEmailModal from "./SendLoadEmailModal";
 import { messageDialog } from "../../components/confirmDialog";
 import { getApiBaseUrl } from "../../config";
-import { fmtDate, fmtDateTime, fmtQty } from "../../format";
+import { fmtDate, fmtDateTime, fmtDelivery, fmtQty } from "../../format";
 import {
   LoadDetail,
   LoadPhoto,
@@ -372,7 +372,7 @@ export default function LoadDetailPanel({ loadId, preCommercial = false, allowUn
                     <Pair label="PO Number" value={selectedOrder.poNumber} />
                     <Pair
                       label="Delivery"
-                      value={selectedOrder.deliveryDate ? fmtDate(selectedOrder.deliveryDate) : "ASAP"}
+                      value={fmtDelivery(selectedOrder.deliveryDate, selectedOrder.deliveryIsWeek, true)}
                     />
                     <Pair
                       label="Pallets"

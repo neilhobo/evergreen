@@ -16,6 +16,9 @@ public class DispatchOrderEntity
     public int CustomerId { get; set; }
     public int TransferLocationId { get; set; }
     public DateTime? DeliveryDate { get; set; }
+    // "Week commencing": DeliveryDate is the Monday of the week the order is wanted in, not a
+    // day (Migrations/AddDeliveryIsWeek.sql). Always false for ASAP.
+    public bool DeliveryIsWeek { get; set; }
     public string? Comments { get; set; } // prints on the delivery note
     public string? PickingComments { get; set; } // instructions for the pickers
     // The sales rep's note to the office (Migrations/AddSalesRepComments.sql). Set when the
@@ -30,6 +33,9 @@ public class DispatchOrderEntity
     // A POS (point-of-sale) board goes with the order. Not a product line - no stock, no
     // picking, no price - and an order has at most one, so it is a flag, not an item.
     public bool HasPos { get; set; }
+    // A preseason order paid for in April (Migrations/AddSalesPreseasonAprilPayment.sql). A tick
+    // the rep or the office sets; a flag only, nothing prints it or prices from it.
+    public bool AprilPayment { get; set; }
     // Held back by the office (Open Orders > row menu > Put on hold): it cannot be put on a load
     // until it is taken off hold, and only an order not on a load can be put on hold. See
     // Migrations/AddDispatchOrderOnHold.sql.

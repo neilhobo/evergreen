@@ -17,9 +17,11 @@ import {
 } from "../../api/stock";
 import StockTakeEditModal from "./StockTakeEditModal";
 import MakeCurrentStockModal from "./MakeCurrentStockModal";
+import StockTakeReportPanel from "./StockTakeReportPanel";
 import NewTransferModal from "./NewTransferModal";
 import AddManualStockModal from "./AddManualStockModal";
 import BagEntryModal from "./BagEntryModal";
+import ToolbarMenu from "../../components/ToolbarMenu";
 
 // One grid for everything entered against stock: pallet stock takes and transfers
 // (dbo.StockTake) and bag stock takes and bag deliveries (dbo.BagStockEntry). The two
@@ -84,6 +86,7 @@ export default function StockTakesPanel() {
 
   const selTake = selected?.kind === "pallet" ? selected.take : null;
   const selBag = selected?.kind === "bag" ? selected.entry : null;
+  const showReport = selTake != null && !selTake.isTransfer && selTake.dateMadeCurrentStock != null;
   const openBagTake = selBag != null && selBag.entryType === "Take" && selBag.dateApplied == null;
 
   const canEdit = selTake ? !selTake.isTransfer && selTake.dateMadeCurrentStock == null : openBagTake;
@@ -281,40 +284,44 @@ export default function StockTakesPanel() {
       {/* Fixed-width list; the items panel (shown once a take is selected) takes the rest. */}
       <div className="po-main" style={{ flex: "none", width: 880 }}>
         <div className="toolbar">
-          {/* The "new" buttons in two labelled groups, so the unit is said once per group
-              rather than in every button. */}
-          <div className="toolbar-group" role="group" aria-label="Pallets">
-            <span className="toolbar-group-label">Pallets</span>
-            <button className="btn-blue" onClick={() => setEditModal({ existing: null })}>
-              New Stock Take
-            </button>
-            <button className="btn-yellow" onClick={() => setTransferOpen(true)}>
-              New Transfer
-            </button>
-            <button className="btn-blue" onClick={() => setManualOpen(true)}>
-              Add Manual Stock
-            </button>
-          </div>
-          <div className="toolbar-group" role="group" aria-label="Bags">
-            <span className="toolbar-group-label">Bags</span>
-            <button className="btn-blue" onClick={() => setBagModal({ mode: "take", existing: null })}>
-              New Stock Take
-            </button>
-            <button className="btn-blue" onClick={() => setBagModal({ mode: "received", existing: null })}>
-              Bags Received
-            </button>
-          </div>
+          {/* Everything that can be created sits in two menus, one per unit, so the toolbar
+              stays on one row. */}
+          <ToolbarMenu
+            label="Pallets"
+            items={[
+              { label: "New Stock Take", hint: "Count what is at a yard", onClick: () => setEditModal({ existing: null }) },
+              { label: "New Transfer", hint: "Move pallets between yards", onClick: () => setTransferOpen(true) },
+              { label: "Add Manual Stock", hint: "Add pallets without a count", onClick: () => setManualOpen(true) },
+            ]}
+          />
+          <ToolbarMenu
+            label="Bags"
+            items={[
+              { label: "New Stock Take", hint: "Count the empty bags", onClick: () => setBagModal({ mode: "take", existing: null }) },
+              { label: "Bags Received", hint: "Book in a delivery of bags", onClick: () => setBagModal({ mode: "received", existing: null }) },
+            ]}
+          />
+          <span className="toolbar-sep" aria-hidden="true" />
           <button className="toolbar-btn" disabled={!canEdit} onClick={editSelected}>
             Edit
           </button>
-          <button className="toolbar-btn" disabled={!canDelete} onClick={() => void removeSelected()}>
+          <button className="toolbar-btn toolbar-btn-danger" disabled={!canDelete} onClick={() => void removeSelected()}>
             Delete
-          </button>
-          <button className="toolbar-btn" onClick={() => void refresh()} disabled={loading}>
-            Refresh
           </button>
           {loading && <span className="toolbar-note">Loading…</span>}
           <div className="toolbar-right">
+            <button
+              className="toolbar-btn toolbar-btn-icon"
+              title="Refresh"
+              aria-label="Refresh"
+              onClick={() => void refresh()}
+              disabled={loading}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                <path d="M21 3v6h-6" />
+              </svg>
+            </button>
             <button
               className="btn-lavender"
               disabled={!canMakeCurrent}
@@ -345,7 +352,10 @@ export default function StockTakesPanel() {
         />
       </div>
 
-      {selTake && (
+      {/* A made-current take shows its variance report; an open take or a transfer its items. */}
+      {selTake && showReport && <StockTakeReportPanel take={selTake} />}
+
+      {selTake && !showReport && (
         <div className="po-side stock-take-items" style={{ width: "auto", flex: 1, minWidth: 0 }}>
           <h3 className="po-side-title">
             {`Stock Take #${selTake.id} Items (${items.length.toLocaleString()} products, ${items

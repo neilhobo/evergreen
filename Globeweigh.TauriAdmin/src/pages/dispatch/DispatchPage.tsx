@@ -1,3 +1,4 @@
+import DeliveryText from "../../components/DeliveryText";
 import { useEffect, useMemo, useState } from "react";
 import DataTable, { Column } from "../../components/DataTable";
 import Highlight from "../../components/Highlight";
@@ -30,17 +31,20 @@ import { getCustomersSuppliers, getAddresses } from "../../api/customersSupplier
 import { unapproveSalesOrder } from "../../api/salesOrders";
 import { getHauliers } from "../../api/hauliers";
 import { getProducts } from "../../api/products";
-import { fmtDate, fmtDateTime, fmtQty, todayInput } from "../../format";
+import { fmtDate, fmtDateTime, fmtDelivery, fmtQty, todayInput } from "../../format";
 import { AdminUserDto } from "../../types";
 import DispatchOrderEditModal from "./DispatchOrderEditModal";
 import SalesOrdersSection from "./SalesOrdersSection";
 import { useRowMenu } from "./useRowMenu";
-import { STYLE } from "../../api/features";
+import { FEATURE, STYLE } from "../../api/features";
+import { getLidlAccess } from "../../api/lidl";
+import LidlOrdersPanel from "./lidl/LidlOrdersPanel";
 import { useFeature } from "../../features";
 import CreateLoadModal from "./CreateLoadModal";
 import SendLoadEmailModal from "./SendLoadEmailModal";
-import EmailedMark from "../../components/EmailedMark";
+import EmailedMark, { EmailedHeader } from "../../components/EmailedMark";
 import ToolbarDate from "../../components/ToolbarDate";
+import GridSettings, { GridColumnChoice, useGridLayout } from "../../components/GridSettings";
 import WeighModal from "./WeighModal";
 import LoadDetailPanel from "./LoadDetailPanel";
 import WeighbridgeEditModal from "../weighbridge/WeighbridgeEditModal";
@@ -54,8 +58,22 @@ import "./Dispatch.css";
 // io-badge classes (also redefined in Dispatch.css, imported here too to be safe).
 import "../weighbridge/Weighbridge.css";
 
-const DISPATCH_TABS: PageTab<"open" | "completed" | "loads">[] = [
+// The Open Orders columns a user may hide (Configure grid). Order, Customer and the "⋮" menu
+// always show.
+const ORDER_COLUMN_CHOICES: GridColumnChoice[] = [
+  { key: "deliveryDate", label: "Delivery" },
+  { key: "dateCreated", label: "Created" },
+  { key: "assigned", label: "Assigned / Hold" },
+  { key: "confirmationSentAt", label: "Emailed" },
+];
+
+type DispatchTab = "open" | "lidl" | "completed" | "loads";
+
+// The Lidl tab (the office's Lidl tracker) is staged: listed only for someone the API lets in,
+// and in lavender until the feature is switched on for everyone. See dispatchTabs().
+const dispatchTabs = (lidl: boolean, lidlStaged: boolean): PageTab<DispatchTab>[] => [
   { key: "open", label: "Open Orders" },
+  ...(lidl ? [{ key: "lidl" as const, label: "Lidl", restricted: lidlStaged }] : []),
   { key: "completed", label: "Completed Orders" },
   { key: "loads", label: "Completed Loads" },
 ];
@@ -98,7 +116,18 @@ const SHOW_DEV_ADD_ORDER = false;
 // Pending over Completed Weighbridge Records (col 3). A second tab shows the
 // Completed Orders master/detail.
 export default function DispatchPage(_props: { user: AdminUserDto }) {
-  const [tab, setTab] = useState<"open" | "completed" | "loads">("open");
+  const [tab, setTab] = useState<DispatchTab>("open");
+  // Lidl tab: offered to whoever the API lets in (everyone once the feature is on, the
+  // super-admin before then).
+  const lidlOn = useFeature(FEATURE.lidlOrders);
+  const [lidlAccess, setLidlAccess] = useState(false);
+  useEffect(() => {
+    getLidlAccess()
+      .then((a) => setLidlAccess(a.canView))
+      .catch(() => setLidlAccess(false));
+  }, [lidlOn]);
+  // Bumped when an order confirmation is emailed, so the Lidl grid's Emailed column follows.
+  const [lidlRefresh, setLidlRefresh] = useState(0);
   // The completed order whose detail panel is flown in over the card (Completed Orders > View
   // Order). It lives here rather than on that tab because the panel covers the whole card, the
   // page header and its tabs included.
@@ -548,6 +577,8 @@ export default function DispatchPage(_props: { user: AdminUserDto }) {
 
   // Best-fit fixed columns; the flexible Customer column absorbs the slack and
   // truncates with an ellipsis, so the grid never scrolls horizontally.
+  // The columns this user has hidden (the cog beside the search box > Configure grid).
+  const orderLayout = useGridLayout("dispatch.openOrders");
   const orderColumns: Column<DispatchOrder>[] = [
     { key: "orderNo", header: "Order", fit: true, render: (r) => r.orderNo },
     { key: "customerName", header: "Customer", render: (r) => <Highlight text={r.customerName} term={term} /> },
@@ -555,7 +586,8 @@ export default function DispatchPage(_props: { user: AdminUserDto }) {
       key: "deliveryDate",
       header: "Delivery",
       fit: true,
-      render: (r) => (r.deliveryDate ? fmtDate(r.deliveryDate) : <span className="dsp-asap">ASAP</span>),
+      render: (r) => 
+        r.deliveryDate ? <DeliveryText text={fmtDelivery(r.deliveryDate, r.deliveryIsWeek)} /> : <span className="dsp-asap">ASAP</span>,
     },
     {
       key: "dateCreated",
@@ -566,13 +598,14 @@ export default function DispatchPage(_props: { user: AdminUserDto }) {
     {
       // An order on hold is never on a load, so the tick's place carries the On hold tag.
       key: "assigned",
-      header: "Assigned",
+      className: "col-tight", // 10px narrower: the tick and the Hold tag need no more
+      header: <span title="Assigned to a load">&#10003;</span>,
       fit: true,
       align: "center",
       render: (r) =>
         r.onHold ? (
           <span className="dsp-hold-tag" title="On hold — cannot be put on a load until taken off hold">
-            On hold
+            Hold
           </span>
         ) : r.assigned ? (
           "✓"
@@ -584,7 +617,7 @@ export default function DispatchPage(_props: { user: AdminUserDto }) {
       // The order confirmation has gone to the customer (the toolbar's Send Email); the tooltip
       // says when and to whom.
       key: "confirmationSentAt",
-      header: "Emailed",
+      header: <EmailedHeader />,
       fit: true,
       align: "center",
       render: (r) => (
@@ -598,6 +631,7 @@ export default function DispatchPage(_props: { user: AdminUserDto }) {
     {
       // Far-right "⋮" — opens the per-row actions menu (see orderMenu).
       key: "menu",
+      className: "col-menu-tight", // half-width: a narrow button and next to no padding
       header: "",
       fit: true,
       align: "center",
@@ -635,7 +669,7 @@ export default function DispatchPage(_props: { user: AdminUserDto }) {
       // The load's "ready for collection" email has gone to the haulier (Send Email); the
       // tooltip says when and to whom.
       key: "emailSentAt",
-      header: "Emailed",
+      header: <EmailedHeader />,
       fit: true,
       align: "center",
       render: (r) => <EmailedMark sentAt={r.emailSentAt} sentTo={r.emailSentTo} />,
@@ -643,6 +677,7 @@ export default function DispatchPage(_props: { user: AdminUserDto }) {
     {
       // Far-right "⋮" — opens the per-row actions menu (see loadMenu).
       key: "menu",
+      className: "col-menu-tight", // half-width: a narrow button and next to no padding
       header: "",
       fit: true,
       align: "center",
@@ -712,6 +747,7 @@ export default function DispatchPage(_props: { user: AdminUserDto }) {
     {
       // Far-right "⋮" — opens the per-row actions menu (see pendingMenu).
       key: "menu",
+      className: "col-menu-tight", // half-width: a narrow button and next to no padding
       header: "",
       fit: true,
       align: "center",
@@ -750,7 +786,7 @@ export default function DispatchPage(_props: { user: AdminUserDto }) {
       // The dispatch confirmation has gone to the haulier (the toolbar's Send Email); the
       // "ready for collection" one is history by now and the Loads grid showed it.
       key: "dispatchEmailSentAt",
-      header: "Emailed",
+      header: <EmailedHeader />,
       fit: true,
       align: "center",
       render: (r) => (
@@ -770,6 +806,7 @@ export default function DispatchPage(_props: { user: AdminUserDto }) {
     {
       // Far-right "⋮" — opens the per-row actions menu (see completedMenu).
       key: "menu",
+      className: "col-menu-tight", // half-width: a narrow button and next to no padding
       header: "",
       fit: true,
       align: "center",
@@ -801,9 +838,15 @@ export default function DispatchPage(_props: { user: AdminUserDto }) {
         <PageHeader
           title="Orders / Dispatch"
         />
-        <PageTabs tabs={DISPATCH_TABS} active={tab} onChange={setTab} />
+        <PageTabs tabs={dispatchTabs(lidlAccess, !lidlOn)} active={tab} onChange={setTab} />
         <div className={cc.body}>
-      {tab === "completed" ? (
+      {tab === "lidl" && lidlAccess ? (
+        <LidlOrdersPanel
+          refreshKey={lidlRefresh}
+          onEmailOrder={(id) => setEmailLoad({ id, kind: "confirmation" })}
+          onViewLoad={setViewLoad}
+        />
+      ) : tab === "completed" ? (
         <CompletedOrdersPage user={_props.user} onViewOrder={setViewingOrder} />
       ) : tab === "loads" ? (
         <CompletedLoadsPage onViewLoad={setViewLoad} />
@@ -847,6 +890,7 @@ export default function DispatchPage(_props: { user: AdminUserDto }) {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
+          <GridSettings choices={ORDER_COLUMN_CHOICES} hidden={orderLayout.hidden} onSave={orderLayout.save} />
           {pendingMark === "hatched" && (
             <button
               type="button"
@@ -861,7 +905,9 @@ export default function DispatchPage(_props: { user: AdminUserDto }) {
           )}
         </div>
         <DataTable
-          columns={orderColumns}
+          columns={orderColumns.filter((c) => !orderLayout.hidden.includes(c.key))}
+          savedWidths={orderLayout.widths}
+          onWidthsChange={orderLayout.saveWidths}
           rows={displayedOrders}
           sortable
           groupKey={groupOrders ? (r) => (isOnPending(r) ? "pending" : "open") : undefined}
@@ -1311,6 +1357,7 @@ export default function DispatchPage(_props: { user: AdminUserDto }) {
             // The grid the load (or order) is on shows the envelope.
             if (sent)
               void (kind === "ready" ? refreshLoads() : kind === "confirmation" ? refreshOrders() : refreshCompleted());
+            if (sent && kind === "confirmation") setLidlRefresh((n) => n + 1);
           }}
         />
       )}

@@ -19,6 +19,11 @@ public class Device
     // The Shorebird patch the Picking app is running on top of CurrentVersion; null on the bare
     // release, or from an app too old to report it (see Migrations/AddDeviceCurrentPatch.sql).
     public int? CurrentPatch { get; set; }
+    // Picking tablets: the dbo.StockLocation the tablet last said it is working at, and the
+    // secret that lets it use the picking API through the tunnel — see
+    // Migrations/AddPickingLocation.sql and Services/TabletAccess.cs.
+    public int? LocationId { get; set; }
+    public string? DeviceKey { get; set; }
     // When CurrentVersion/CurrentPatch last changed (UTC); Device Manager hides finished pushes
     // older than this (see Migrations/AddDeviceDateOfLastUpdate.sql).
     public DateTime? DateOfLastUpdateUtc { get; set; }

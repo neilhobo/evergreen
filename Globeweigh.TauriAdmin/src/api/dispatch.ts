@@ -1,6 +1,6 @@
 import { apiDownload, apiGet, apiPost, apiPut, request } from "./client";
 import type { SoldBy } from "./products";
-export interface DispatchOrder { id:number; orderNo:number; customerId:number; haulierId:number; deliveryDate:string|null; dateCreated:string|null; dateDispatched:string|null; dateDeleted:string|null; customerRef:string|null; customerName:string|null; addressFull:string|null; orderStatus:string|null; vehicleReg:string|null; createdBy:string|null; haulierName:string|null; poNumber:string|null; trailerNo:string|null; pickedQuantity:number; pickedWeight:number; totalQuantityOrdered:number; assigned:boolean|null; weighbridgeRecordId:number; sortOrder:number|null;
+export interface DispatchOrder { id:number; orderNo:number; customerId:number; haulierId:number; deliveryDate:string|null; /* week commencing: deliveryDate is that week's Monday, not a day */ deliveryIsWeek?:boolean; dateCreated:string|null; dateDispatched:string|null; dateDeleted:string|null; customerRef:string|null; customerName:string|null; addressFull:string|null; orderStatus:string|null; vehicleReg:string|null; createdBy:string|null; haulierName:string|null; poNumber:string|null; trailerNo:string|null; pickedQuantity:number; pickedWeight:number; totalQuantityOrdered:number; assigned:boolean|null; weighbridgeRecordId:number; sortOrder:number|null;
   // Open Orders only: the latest order confirmation emailed to the customer (the Emailed column).
   confirmationSentAt?:string|null; confirmationSentTo?:string|null;
   // Open Orders only: the sales order (My Orders) it was approved from — the ⋮ menu's Un-approve order.
@@ -22,7 +22,7 @@ export interface WbPending { id:number; idRef:string|null; isOutgoing:boolean; p
 export interface WbCompleted { id:number; haulierName:string|null; trailerNo:string|null; weightIn:number; dateWeightOut:string|null; weightOut:number; netWeight:number|null; orderCount:number|null; pickedQuantity:number; emailSentAt:string|null; emailSentTo:string|null; dispatchEmailSentAt:string|null; dispatchEmailSentTo:string|null; }
 // costingZoneId: the zone the line was priced from when a sales rep changed it for this order; null = the customer's zone.
 export interface OrderItemInput { productId:number; quantity:number|null; price:number|null; costingZoneId?:number|null; }
-export interface OrderInput { customerId:number; addressId:number; haulierId:number; deliveryDate:string|null; poNumber:string|null; comments:string|null; pickingComments:string|null; repComments?:string|null; hasPos:boolean; salesRepId?:number|null; vehicleReg:string|null; trailerNo:string|null; orderNo?:number|null; items:OrderItemInput[]; }
+export interface OrderInput { customerId:number; addressId:number; haulierId:number; deliveryDate:string|null; deliveryIsWeek?:boolean; poNumber:string|null; comments:string|null; pickingComments:string|null; repComments?:string|null; hasPos:boolean; aprilPayment?:boolean; salesRepId?:number|null; vehicleReg:string|null; trailerNo:string|null; orderNo?:number|null; items:OrderItemInput[]; }
 export const getOpenOrders = () => apiGet<DispatchOrder[]>(`/dispatch/orders`);
 // mine: only orders whose Sales Rep is the signed-in user (My Orders > Completed).
 export const getCompletedOrders = (from:string,to:string,mine=false) => apiGet<DispatchOrder[]>(`/dispatch/completed?from=${from}&to=${to}${mine ? "&mine=true" : ""}`);
@@ -35,7 +35,7 @@ export const unpickPallet = (pickedId:number) => apiPost<void>(`/dispatch/picked
 export interface OrderEditItem { productId:number; quantity:number|null; price:number|null; costingZoneId:number|null; }
 // Items plus the header fields the grid rows omit (comments, addressId), for prefilling the edit form.
 // orderNoEditable: true only for a pre-hand-over open order, whose ad-hoc number may be corrected.
-export interface OrderEditDetail { orderNo:number; orderNoEditable:boolean; comments:string|null; pickingComments:string|null; repComments:string|null; hasPos:boolean; addressId:number; salesRepId:number|null; salesRepName:string|null; salesRepFixed:boolean; items:OrderEditItem[]; }
+export interface OrderEditDetail { orderNo:number; orderNoEditable:boolean; comments:string|null; pickingComments:string|null; repComments:string|null; hasPos:boolean; aprilPayment?:boolean; addressId:number; salesRepId:number|null; salesRepName:string|null; salesRepFixed:boolean; items:OrderEditItem[]; }
 export const getOrderEditItems = (orderId:number) => apiGet<OrderEditDetail>(`/dispatch/orders/${orderId}/edit-items`);
 export const getLoads = () => apiGet<WeighbridgePreLoad[]>("/dispatch/loads");
 export const getDispatchPending = () => apiGet<WbPending[]>("/dispatch/pending");
@@ -133,7 +133,12 @@ export const updateLoad = (id:number, i:LoadInput) => apiPut<{id:number}>(`/disp
 export const deleteLoad = (id:number) => request<void>("DELETE", `/dispatch/loads/${id}`);
 export const completePicking = (id:number) => apiPost<void>(`/dispatch/loads/${id}/complete-picking`, {});
 export const weighIn = (id:number, weight:number, trailerNo?:string) => apiPost<void>(`/dispatch/loads/${id}/weigh-in`, { weight, trailerNo });
-export const weighOut = (id:number, weight:number) => apiPost<void>(`/dispatch/pending/${id}/weigh-out`, { weight });
+// dateWeightOut (local yyyy-MM-ddTHH:mm:ss): record the weigh-out at that time instead of now —
+// for a load that was Un-completed, whose earlier weigh-out is being put back or corrected.
+export const weighOut = (id:number, weight:number, dateWeightOut?:string) => apiPost<void>(`/dispatch/pending/${id}/weigh-out`, { weight, dateWeightOut });
+// The weigh-out a pending load had before it was Un-completed; nothing (204) when it never had one.
+export interface PreviousWeighOut { weightOut:number; dateWeightOut:string; uncompletedAt:string; uncompletedBy:string|null; }
+export const getPreviousWeighOut = (id:number) => apiGet<PreviousWeighOut|null|undefined>(`/dispatch/pending/${id}/previous-weigh-out`);
 export const addOutgoing = (haulierId:number, weight:number, comments:string|null) => apiPost<{id:number}>("/dispatch/outgoing", { haulierId, weight, comments });
 // Orders that deleting this pending record would put back into the unassigned pool.
 export interface LinkedOrder { id:number; orderNo:number; customerName:string|null; }

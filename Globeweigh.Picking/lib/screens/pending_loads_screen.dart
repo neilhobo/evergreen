@@ -17,7 +17,9 @@ import 'picking_list_screen.dart';
 /// TauriAdmin Orders/Dispatch "Pending" panel. The right column shows the selected
 /// record's detail.
 class PendingLoadsScreen extends StatefulWidget {
-  const PendingLoadsScreen({super.key});
+  /// Open with this load already selected (tapped on the home screen's load list).
+  final int? initialLoadId;
+  const PendingLoadsScreen({super.key, this.initialLoadId});
 
   @override
   State<PendingLoadsScreen> createState() => _PendingLoadsScreenState();
@@ -29,6 +31,7 @@ class _PendingLoadsScreenState extends State<PendingLoadsScreen> {
   String? _error;
   bool _loading = false;
   int? _selectedId;
+  bool _initialSelected = false;
   PendingLoadDetail? _detail;
   String? _detailError;
   Timer? _poll;
@@ -63,6 +66,15 @@ class _PendingLoadsScreenState extends State<PendingLoadsScreen> {
           _selectedId = null;
         }
       });
+      // Arrived from a load tapped on the home screen: open it, once, if it is still here.
+      final initial = widget.initialLoadId;
+      if (!_initialSelected) {
+        _initialSelected = true;
+        if (initial != null && rows.any((r) => r.id == initial)) {
+          selectRow(initial);
+          return;
+        }
+      }
       // The selected load's orders move on too — one of them may have just been completed
       // on the picking list, which is what decides whether this load can be completed.
       final selected = _selectedId;

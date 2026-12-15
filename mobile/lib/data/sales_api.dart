@@ -59,6 +59,7 @@ class SalesApi {
       pickingComments: o.pickingComments,
       repComments: o.repComments,
       hasPos: o.hasPos,
+      aprilPayment: o.aprilPayment,
       items: o.items,
     ),
   );
@@ -166,6 +167,13 @@ class SalesApi {
       for (final e in res.data!.cast<Map<String, dynamic>>())
         if (e['na'] != true) e['productId'] as int: (e['price'] as num).toDouble(),
     };
+  }
+
+  /// Every price file with what it charges for this product (a rep's Change on
+  /// a line), as TauriAdmin's Change Costing Zone lists them.
+  Future<List<ZoneChoice>> zoneChoices(int productId) async {
+    final res = await _client.dio.get<List<dynamic>>('/api/costing/products/$productId/zone-choices');
+    return res.data!.map((e) => ZoneChoice.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   /// productId → the customer's own price.

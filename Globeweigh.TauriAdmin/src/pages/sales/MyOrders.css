@@ -748,3 +748,9 @@ div.mo-detail {
     transition: none;
   }
 }
+
+/* April Payment beside the POS tag: same pill, amber. */
+.mo-pos.mo-april {
+  background: #fef3c7;
+  color: #b45309;
+}

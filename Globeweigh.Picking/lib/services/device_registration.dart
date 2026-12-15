@@ -8,6 +8,8 @@ import 'package:shorebird_code_push/shorebird_code_push.dart';
 
 import '../api/api_client.dart';
 import '../models/update_info.dart';
+import 'device_key.dart';
+import 'pick_location.dart';
 
 /// Registers this device with the server on startup — the mobile equivalent of
 /// the desktop apps' RegisterDevice (upsert into dbo.Device keyed on DeviceName).
@@ -40,6 +42,10 @@ class DeviceRegistration {
     }
   }
 
+  /// The same check-in, for the Update screen's "check now": throws when the server
+  /// cannot be reached, so "no update" is never mistaken for "could not ask".
+  static Future<UpdateInfo> checkNow() => _register();
+
   /// The stable device name (model + persisted suffix) shown in the UI and used
   /// for registration — the same value sent to the server.
   static Future<String> deviceName() => _stableDeviceName();
@@ -47,12 +53,16 @@ class DeviceRegistration {
   static Future<UpdateInfo> _register() async {
     final deviceName = await _stableDeviceName();
     final pkg = await PackageInfo.fromPlatform();
-    return ApiClient().registerDevice(
+    final info = await ApiClient().registerDevice(
       deviceName: deviceName,
       applicationName: applicationName,
       currentVersion: pkg.version,
       currentPatch: await _currentPatch(),
+      locationId: PickLocation.current.value?.id,
     );
+    // Handed out on the site network only: keep it for when the tablet goes off site.
+    await DeviceKey.save(info.deviceKey);
+    return info;
   }
 
   /// The Shorebird patch this run is on, or null on the bare release, off Shorebird

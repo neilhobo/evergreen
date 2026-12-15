@@ -116,11 +116,25 @@ public class StockController : ControllerBase
     // Consequence: Main Yard's own take counts only matter through the pallet state that
     // "Make Current Stock" writes, and any drift in the pallet master shows up there —
     // which is the honest place for it, as that is where production and dispatch happen.
-    private async Task<Dictionary<int, Dictionary<int, int>>> StandingCountsAsync(CancellationToken ct)
+    //
+    // asOf (the stock take report): the counts as they stood just BEFORE that moment —
+    // only takes made current, transfers and corrections dated earlier, and for Main Yard
+    // the pallets that were in stock then. A rebuild, so only as good as the pallet dates:
+    // a pallet since brought back into stock has lost the date it went out.
+    //
+    // The cut-off sits 5ms before the moment itself. Everything a take writes carries the
+    // one timestamp it was made current at, and those columns are datetime (1/300s): SQL
+    // Server widens a stored .337 to .3366667 when it compares it with the datetime2
+    // parameter, so "< the take's own time" matched the take itself and the report showed
+    // system before = counted. 5ms clears that rounding either way.
+    private async Task<Dictionary<int, Dictionary<int, int>>> StandingCountsAsync(
+        CancellationToken ct, DateTime? asOf = null)
     {
+        asOf = asOf?.AddMilliseconds(-5);
         var takes = await _db.Set<StockTake>().AsNoTracking()
             .Where(t => t.DateDeleted == null && !t.IsTransfer
-                && t.DateMadeCurrentStock != null && t.LocationId != null)
+                && t.DateMadeCurrentStock != null && t.LocationId != null
+                && (asOf == null || t.DateMadeCurrentStock < asOf))
             .ToListAsync(ct);
         // Which takes still count, per location. A take sets ONLY the products on it
         // (IsPartial), so a location's counts are layered: the latest legacy full-snapshot
@@ -138,7 +152,8 @@ public class StockController : ControllerBase
 
         var transfers = await _db.Set<StockTake>().AsNoTracking()
             .Where(t => t.DateDeleted == null && t.IsTransfer
-                && t.LocationId != null && t.FromLocationId != null)
+                && t.LocationId != null && t.FromLocationId != null
+                && (asOf == null || t.DateCreated < asOf))
             .ToListAsync(ct);
 
         var ids = layers.Values.SelectMany(l => l.Stack).Select(t => t.Id)
@@ -196,7 +211,7 @@ public class StockController : ControllerBase
         // Manual stock corrections: "ManualAdd" history rows (EntityId = location id)
         // add to their location until a newer take there re-counts the product.
         var manualAdds = await _db.Set<StockHistory>().AsNoTracking()
-            .Where(h => h.TransactionType == "ManualAdd")
+            .Where(h => h.TransactionType == "ManualAdd" && (asOf == null || h.DateCreated < asOf))
             .ToListAsync(ct);
         foreach (var m in manualAdds)
             if (After(m.EntityId, m.ProductId, m.DateCreated))
@@ -233,8 +248,11 @@ public class StockController : ControllerBase
                     if (codeByProduct.TryGetValue(productId, out var code))
                         satellites[code] = satellites.GetValueOrDefault(code) + qty;
 
-            var inStock = await _db.Set<CodicoPalletEntity>().AsNoTracking()
-                .Where(p => p.DateOutOfStock == null && p.Code13 != null)
+            var pallets = _db.Set<CodicoPalletEntity>().AsNoTracking().Where(p => p.Code13 != null);
+            pallets = asOf == null
+                ? pallets.Where(p => p.DateOutOfStock == null)
+                : pallets.Where(p => p.DateCreated < asOf && (p.DateOutOfStock == null || p.DateOutOfStock >= asOf));
+            var inStock = await pallets
                 .GroupBy(p => p.Code13!)
                 .Select(g => new { Code13 = g.Key, Count = g.Count() })
                 .ToListAsync(ct);
@@ -327,16 +345,30 @@ public class StockController : ControllerBase
     public async Task<ActionResult<IEnumerable<StockMovementDto>>> History(
         [FromQuery] DateTime? from = null,
         [FromQuery] DateTime? to = null,
+        [FromQuery] int? productId = null,
         CancellationToken ct = default)
     {
         var f = from?.Date;
         var t2 = to?.Date.AddDays(1);
         var list = new List<StockMovementDto>();
 
+        // One product's history (the grid's click-to-filter) is filtered HERE, not in the
+        // UI: the feed is capped, so filtering the capped all-products list afterwards
+        // silently dropped a product's older movements on a wide date range. With a
+        // product the caps are lifted to a ceiling no single product reaches.
+        var pid = productId;
+        var one = pid != null;
+        string? pidCode = null;
+        if (one)
+            pidCode = await _db.Set<Product>().AsNoTracking()
+                .Where(p => p.Id == pid).Select(p => p.Gtin13).FirstOrDefaultAsync(ct);
+        int Cap(int n) => one ? 5000 : n;
+        int capOrders = Cap(150), capProduction = Cap(150), capManual = Cap(100), capTransfers = Cap(100);
+
         // Depletions — dispatch audit rows, with the customer-facing order number.
         var dispatches = await (
             from h in _db.Set<StockHistory>().AsNoTracking()
-            where h.TransactionType == "Dispatch"
+            where h.TransactionType == "Dispatch" && (pid == null || h.ProductId == pid)
                 && (f == null || h.DateCreated >= f) && (t2 == null || h.DateCreated < t2)
             join o in _db.Set<DispatchOrderEntity>().AsNoTracking() on h.EntityId equals o.Id into oj
             from o in oj.DefaultIfEmpty()
@@ -352,7 +384,7 @@ public class StockController : ControllerBase
                 Size = pr != null ? pr.Size : null,
                 OrderNo = o != null ? (int?)o.OrderNo : null,
                 h.Quantity,
-            }).Take(150).ToListAsync(ct);
+            }).Take(capOrders).ToListAsync(ct);
         list.AddRange(dispatches.Select(d => new StockMovementDto
         {
             Id = $"d{d.Id}",
@@ -372,6 +404,7 @@ public class StockController : ControllerBase
         var prodAgg = await _db.Set<CodicoPalletEntity>().AsNoTracking()
             .Where(p => p.DateCreated != null
                 && !(p.IsManual && (p.UniqueCode.StartsWith("ST") || p.UniqueCode.StartsWith("MA")))
+                && (pid == null || p.Code13 == pidCode)
                 && (f == null || p.DateCreated >= f) && (t2 == null || p.DateCreated < t2))
             .GroupBy(p => new { p.Code13, Day = p.DateCreated!.Value.Date })
             .Select(g => new
@@ -381,7 +414,7 @@ public class StockController : ControllerBase
                 Last = g.Max(p => p.DateCreated),
             })
             .OrderByDescending(g => g.Last)
-            .Take(150)
+            .Take(capProduction)
             .ToListAsync(ct);
         var prodCodes = prodAgg.Select(a => a.Code13).Where(c => c != null).Distinct().ToList();
         var prodByCode = (await _db.Set<Product>().AsNoTracking()
@@ -409,7 +442,7 @@ public class StockController : ControllerBase
         // Manual stock corrections — one row each, with the location added at.
         var manuals = await (
             from h in _db.Set<StockHistory>().AsNoTracking()
-            where h.TransactionType == "ManualAdd"
+            where h.TransactionType == "ManualAdd" && (pid == null || h.ProductId == pid)
                 && (f == null || h.DateCreated >= f) && (t2 == null || h.DateCreated < t2)
             join pr in _db.Set<Product>().AsNoTracking() on h.ProductId equals pr.Id into pj
             from pr in pj.DefaultIfEmpty()
@@ -425,7 +458,7 @@ public class StockController : ControllerBase
                 Size = pr != null ? pr.Size : null,
                 Location = l != null ? l.LocationName : null,
                 h.Quantity,
-            }).Take(100).ToListAsync(ct);
+            }).Take(capManual).ToListAsync(ct);
         list.AddRange(manuals.Select(m => new StockMovementDto
         {
             Id = $"m{m.Id}",
@@ -446,6 +479,7 @@ public class StockController : ControllerBase
             where t.IsTransfer && t.DateDeleted == null
                 && (f == null || t.DateCreated >= f) && (t2 == null || t.DateCreated < t2)
             join i in _db.Set<StockTakeItem>().AsNoTracking() on t.Id equals i.StockTakeId
+            where pid == null || i.ProductId == pid
             join pr in _db.Set<Product>().AsNoTracking() on i.ProductId equals pr.Id into pj
             from pr in pj.DefaultIfEmpty()
             join fl in _db.Set<StockLocation>().AsNoTracking() on t.FromLocationId equals (int?)fl.Id into flj
@@ -463,7 +497,7 @@ public class StockController : ControllerBase
                 From = fl != null ? fl.LocationName : "?",
                 To = tl != null ? tl.LocationName : "?",
                 i.PalletCount,
-            }).Take(100).ToListAsync(ct);
+            }).Take(capTransfers).ToListAsync(ct);
         list.AddRange(transfers.Select(t => new StockMovementDto
         {
             Id = $"t{t.Id}",
@@ -480,7 +514,8 @@ public class StockController : ControllerBase
         // Stock takes made current — one row per take (its counts became the stock).
         var applied = await (
             from t in _db.Set<StockTake>().AsNoTracking()
-            where !t.IsTransfer && t.DateDeleted == null && t.DateMadeCurrentStock != null
+            // Whole-take rows carry no product, so a one-product history leaves them out.
+            where !one && !t.IsTransfer && t.DateDeleted == null && t.DateMadeCurrentStock != null
                 && (f == null || t.DateMadeCurrentStock >= f) && (t2 == null || t.DateMadeCurrentStock < t2)
             join l in _db.Set<StockLocation>().AsNoTracking() on t.LocationId equals (int?)l.Id into lj
             from l in lj.DefaultIfEmpty()
@@ -509,7 +544,7 @@ public class StockController : ControllerBase
         return list
             .OrderByDescending(m => m.Date)
             .ThenByDescending(m => m.Id, StringComparer.Ordinal)
-            .Take(200)
+            .Take(Cap(200))
             .ToList();
     }
 
@@ -702,6 +737,8 @@ WHERE r.rn <= {-input.PalletCount}", ct);
                 StockTakeId = take.Id,
                 ProductId = i.ProductId,
                 PalletCount = i.PalletCount,
+                // Only a 0 line can be "not counted": a real count replaces the flag.
+                NotCounted = i.NotCounted && i.PalletCount == 0,
                 DateCreated = DateTime.Now,
             });
         await _db.SaveChangesAsync(ct);
@@ -736,6 +773,8 @@ WHERE r.rn <= {-input.PalletCount}", ct);
                 StockTakeId = id,
                 ProductId = i.ProductId,
                 PalletCount = i.PalletCount,
+                // Only a 0 line can be "not counted": a real count replaces the flag.
+                NotCounted = i.NotCounted && i.PalletCount == 0,
                 DateCreated = DateTime.Now,
             });
         await _db.SaveChangesAsync(ct);
@@ -807,9 +846,10 @@ WHERE r.rn <= {-input.PalletCount}", ct);
 
         // ONLY the products on this take are set (a product entered as 0 is set to zero
         // here); every product that is not on it is left exactly as it is.
-        var counted = (await _db.Set<StockTakeItem>().AsNoTracking()
-                .Where(i => i.StockTakeId == take.Id)
-                .ToListAsync(ct))
+        var takeItems = await _db.Set<StockTakeItem>()
+            .Where(i => i.StockTakeId == take.Id)
+            .ToListAsync(ct);
+        var counted = takeItems
             .GroupBy(i => i.ProductId)
             .ToDictionary(g => g.Key, g => g.Sum(i => i.PalletCount));
         if (counted.Count == 0)
@@ -818,6 +858,11 @@ WHERE r.rn <= {-input.PalletCount}", ct);
         // A product's new pallet total = what was counted here + what every other location
         // holds of it (their standing counts). This location's old figure is replaced.
         var standing = await StandingCountsAsync(ct);
+        // Kept on each line for the stock take report: what this location held of the
+        // product before the count replaced it.
+        var heldHere = standing.GetValueOrDefault(take.LocationId.Value);
+        foreach (var i in takeItems)
+            i.SystemCount = heldHere?.GetValueOrDefault(i.ProductId) ?? 0;
         var perProduct = new Dictionary<int, int>();
         foreach (var (loc, d) in standing)
             foreach (var (productId, qty) in d)
@@ -901,6 +946,9 @@ WHERE r.rn > {t.Count} AND cp.DateOutOfStock IS NULL", ct);
         // Pallets of products that are not on this take are deliberately left alone.
         take.IsPartial = true;
         take.DateMadeCurrentStock = now;
+        take.MarkedOut = markedOut;
+        take.BroughtBack = broughtBack;
+        take.PalletsCreated = created;
         await _db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
 
@@ -911,6 +959,96 @@ WHERE r.rn > {t.Count} AND cp.DateOutOfStock IS NULL", ct);
             MarkedOut = markedOut,
             Created = created,
             InStock = inStock,
+        };
+    }
+
+    // GET /api/stock/takes/{id}/report — a made-current take as a variance report: per
+    // product, what its location held just before the take against what was counted.
+    // Takes made current since SystemCount was recorded report the stored figure; older
+    // ones are rebuilt (IsEstimated) from the earlier takes, transfers and pallet dates.
+    // A legacy full-snapshot take also cleared every product that was not on it, so those
+    // are listed too, as not counted.
+    [HttpGet("takes/{id:int}/report")]
+    public async Task<ActionResult<StockTakeReportDto>> TakeReport(int id, CancellationToken ct = default)
+    {
+        var take = await _db.Set<StockTake>().AsNoTracking()
+            .FirstOrDefaultAsync(t => t.Id == id && t.DateDeleted == null, ct);
+        if (take == null) return NotFound();
+        if (take.IsTransfer || take.DateMadeCurrentStock == null || take.LocationId == null)
+            return BadRequest("Only a stock take that has been made current stock has a report.");
+
+        var items = await _db.Set<StockTakeItem>().AsNoTracking()
+            .Where(i => i.StockTakeId == id)
+            .ToListAsync(ct);
+        var recorded = items.Count > 0 && items.All(i => i.SystemCount != null);
+        var before = recorded
+            ? new Dictionary<int, int>()
+            : (await StandingCountsAsync(ct, take.DateMadeCurrentStock)).GetValueOrDefault(take.LocationId.Value)
+              ?? new Dictionary<int, int>();
+
+        var rows = items
+            .GroupBy(i => i.ProductId)
+            .Select(g => new StockTakeReportRowDto
+            {
+                ProductId = g.Key,
+                SystemBefore = g.FirstOrDefault(i => i.SystemCount != null)?.SystemCount
+                    ?? before.GetValueOrDefault(g.Key),
+                Counted = g.Sum(i => i.PalletCount),
+                NotCounted = g.All(i => i.NotCounted),
+            })
+            .ToList();
+        if (!take.IsPartial)
+        {
+            var onTake = rows.Select(r => r.ProductId).ToHashSet();
+            rows.AddRange(before
+                .Where(b => b.Value > 0 && !onTake.Contains(b.Key))
+                .Select(b => new StockTakeReportRowDto
+                {
+                    ProductId = b.Key,
+                    SystemBefore = b.Value,
+                    Counted = 0,
+                    NotCounted = true,
+                }));
+        }
+
+        var productIds = rows.Select(r => r.ProductId).ToList();
+        var products = await _db.Set<Product>().AsNoTracking()
+            .Where(p => productIds.Contains(p.Id))
+            .ToDictionaryAsync(p => p.Id, ct);
+        foreach (var r in rows)
+        {
+            if (!products.TryGetValue(r.ProductId, out var pr)) continue;
+            r.Gtin = pr.Gtin;
+            r.Description = pr.Description;
+            r.Size = pr.Size;
+            r.Upp = pr.Upp;
+        }
+
+        var createdBy = await _db.Set<GlobeweighUser>().AsNoTracking()
+            .Where(u => u.Id == take.CreatedById)
+            .Select(u => u.FirstName + " " + u.Surname)
+            .FirstOrDefaultAsync(ct);
+        var location = await _db.Set<StockLocation>().AsNoTracking()
+            .Where(l => l.Id == take.LocationId)
+            .Select(l => l.LocationName)
+            .FirstOrDefaultAsync(ct);
+        // Takes made current before the figures were recorded: the pallets still carrying
+        // this take's mark, and its placeholder pallets. Brought-back was never kept.
+        var placeholderPrefix = $"ST{take.Id}-";
+        return new StockTakeReportDto
+        {
+            Id = take.Id,
+            LocationName = location,
+            CreatedBy = createdBy,
+            DateCreated = take.DateCreated,
+            DateMadeCurrentStock = take.DateMadeCurrentStock,
+            IsEstimated = !recorded,
+            MarkedOut = take.MarkedOut
+                ?? await _db.Set<CodicoPalletEntity>().CountAsync(p => p.OutOfStockStockTakeId == take.Id, ct),
+            BroughtBack = take.BroughtBack,
+            PalletsCreated = take.PalletsCreated
+                ?? await _db.Set<CodicoPalletEntity>().CountAsync(p => p.UniqueCode.StartsWith(placeholderPrefix), ct),
+            Rows = rows.OrderBy(r => r.Description ?? "\uffff").ThenBy(r => r.Size).ToList(),
         };
     }
 
@@ -945,6 +1083,7 @@ WHERE r.rn > {t.Count} AND cp.DateOutOfStock IS NULL", ct);
             Size = pr != null ? pr.Size : null,
             Upp = pr != null ? (int?)pr.Upp : null,
             PalletCount = i.PalletCount,
+            NotCounted = i.NotCounted,
         };
 }
 
@@ -1033,12 +1172,42 @@ public class StockTakeItemDto
     public int? Size { get; set; }
     public int? Upp { get; set; }
     public int PalletCount { get; set; }
+    public bool NotCounted { get; set; }
+}
+
+public class StockTakeReportDto
+{
+    public int Id { get; set; }
+    public string? LocationName { get; set; }
+    public string? CreatedBy { get; set; }
+    public DateTime DateCreated { get; set; }
+    public DateTime? DateMadeCurrentStock { get; set; }
+    // True when "system before" was rebuilt rather than recorded at the time.
+    public bool IsEstimated { get; set; }
+    public int MarkedOut { get; set; }
+    public int? BroughtBack { get; set; } // null = not recorded for this take
+    public int PalletsCreated { get; set; }
+    public List<StockTakeReportRowDto> Rows { get; set; } = [];
+}
+
+public class StockTakeReportRowDto
+{
+    public int ProductId { get; set; }
+    public string? Gtin { get; set; }
+    public string? Description { get; set; }
+    public int? Size { get; set; }
+    public int? Upp { get; set; }
+    public int SystemBefore { get; set; }
+    public int Counted { get; set; }
+    public bool NotCounted { get; set; }
 }
 
 public class StockTakeItemInput
 {
     public int ProductId { get; set; }
     public int PalletCount { get; set; }
+    // Set on the 0 lines "Zero all other products" adds (ignored on a non-zero count).
+    public bool NotCounted { get; set; }
 }
 
 public class StockTakeInput

@@ -473,7 +473,7 @@ public static class LoadEmailComposer
         var order = d.Orders.FirstOrDefault();
         var pallets = d.Orders.Sum(o => o.TotalQuantityOrdered);
         var values = Values(d, Count(pallets, "pallet"), null, null);
-        values["DeliveryDate"] = order?.DeliveryDate?.ToString("d MMM yyyy") ?? "ASAP";
+        values["DeliveryDate"] = Globeweigh.Api.Controllers.DeliveryWeek.Long(order?.DeliveryDate, order?.DeliveryIsWeek ?? false);
         values["PoNumber"] = order?.PoNumber?.Trim() ?? "";
         var p = new Pieces(wording, values);
         var subject = p.Subject(AutomaticEmails.OrderConfirmation);

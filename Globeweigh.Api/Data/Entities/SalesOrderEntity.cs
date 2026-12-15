@@ -19,11 +19,13 @@ public class SalesOrderEntity
     public int CustomerId { get; set; }
     public int AddressId { get; set; }
     public DateTime? DeliveryDate { get; set; } // null = ASAP
+    public bool DeliveryIsWeek { get; set; } // DeliveryDate is a week commencing (its Monday), not a day
     public string? PoNumber { get; set; }
     public string? Comments { get; set; } // prints on the delivery note
     public string? PickingComments { get; set; }
     public string? RepComments { get; set; } // the rep's note to the office (Migrations/AddSalesRepComments.sql)
     public bool HasPos { get; set; }
+    public bool AprilPayment { get; set; } // preseason: paid in April (Migrations/AddSalesPreseasonAprilPayment.sql)
     public string? OfficeNote { get; set; } // why the office returned it
     public int? DispatchOrderId { get; set; }
     public DateTime DateCreated { get; set; }

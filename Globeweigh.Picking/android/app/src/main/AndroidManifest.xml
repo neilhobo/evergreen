@@ -1,8 +1,20 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Talk to Globeweigh.Api over the LAN. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Read the name of the Wi-Fi the tablet is on: the site network (EVG-CORP) means the
+         tablet is at the Main Yard. Android only gives an app the Wi-Fi name with the
+         location permission granted and location switched on. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <!-- Self-install OTA release updates pulled from the server. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <!-- Lets a release update install with no Android prompt (Android 12+). -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"/>
+    <!-- "Display over other apps". The app draws nothing over other apps: Android only lets an
+         app that holds this open itself from the background, which is how it restarts after a
+         release update. scripts/provision-update.ps1 switches it on. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
     <application
         android:label="Globeweigh Picking"
         android:name="${applicationName}"
@@ -32,7 +44,16 @@
             </intent-filter>
         </activity>
 
-        <!-- ota_update: hands the downloaded APK to the system installer via a
+        <!-- Release updates (AppUpdater.kt): Android reports the install's progress here... -->
+        <receiver android:name=".InstallStatusReceiver" android:exported="false"/>
+        <!-- ...and this reopens the app once the update has replaced it. -->
+        <receiver android:name=".AppReplacedReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+            </intent-filter>
+        </receiver>
+
+        <!-- ota_update (now only the remote-support companion install): hands the downloaded APK to the system installer via a
              content:// URI. Without this provider the plugin throws
              "Couldn't find meta-data for provider with authority …ota_update_provider"
              right after the download completes. -->

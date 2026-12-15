@@ -17,11 +17,12 @@ export const isDraft = (o: SalesOrderRow) => o.status === "draft" || o.status ==
 
 const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-// "Wed 8 Oct" — the way the office talks about a delivery or a load.
-export function dayLabel(iso: string | null): string {
+// "Wed 8 Oct" — the way the office talks about a delivery or a load. A delivery asked for by
+// the week (isWeek; the date is its Monday) is "W/C 5 Oct".
+export function dayLabel(iso: string | null, isWeek?: boolean | null): string {
   if (!iso) return "ASAP";
   const d = new Date(iso);
-  return `${DOW[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}`;
+  return `${isWeek ? "W/C" : DOW[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}`;
 }
 
 export function ago(iso: string): string {

@@ -8,6 +8,8 @@ import { getProducts, getProductTypes, Product, ProductTypeRef } from "../../api
 export interface StockTakeItemDraft {
   productId: number;
   palletCount: number;
+  // A 0 line that "Zero all other products" added: not counted. Lost when a count is typed.
+  notCounted?: boolean;
 }
 
 interface Props {

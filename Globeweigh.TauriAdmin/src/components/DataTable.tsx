@@ -1,4 +1,4 @@
-import { Fragment, KeyboardEvent, MouseEvent, ReactNode, useEffect, useRef, useState } from "react";
+import { Fragment, KeyboardEvent, MouseEvent, ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 export interface Column<T> {
   key: string;
@@ -56,6 +56,11 @@ interface Props<T> {
   // Drag a header's right edge to resize that column; double-click the edge to put it back.
   // On by default for every grid; widths last as long as the grid is on screen.
   resizable?: boolean;
+  // Remembered column widths (px by column key), e.g. the user's saved layout: the grid takes
+  // them whenever this object changes, and tells the caller each time a drag (or a
+  // double-click reset) ends so they can be saved.
+  savedWidths?: Record<string, number>;
+  onWidthsChange?: (widths: Record<string, number>) => void;
 }
 
 const MIN_COL_WIDTH = 30;
@@ -76,6 +81,8 @@ export default function DataTable<T>({
   groupLabel,
   sortable,
   resizable = true,
+  savedWidths,
+  onWidthsChange,
 }: Props<T>) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [hoverCol, setHoverCol] = useState<string | null>(null);
@@ -85,6 +92,50 @@ export default function DataTable<T>({
   const [widths, setWidths] = useState<Record<string, number>>({});
   // The click that ends a drag lands on the header; it must not also sort the column.
   const resizingRef = useRef(false);
+  // Resizing never makes the grid scroll sideways: a column dragged wider than the grid has
+  // room for is cut back to what fits (fitToWrap), and again if the grid itself is later made
+  // narrower. Only for a grid that fitted when the drag began - one that scrolls sideways by
+  // design (Costing Full) is left to.
+  const keepFitRef = useRef(false);
+  const lastResizedRef = useRef<string | null>(null);
+  // The columns on screen: a remembered width for one that is hidden is not there to cut back.
+  const shownKeysRef = useRef<string[]>([]);
+  shownKeysRef.current = columns.map((c) => c.key);
+  const fitToWrap = useCallback(() => {
+    const wrap = wrapRef.current;
+    if (!wrap || !keepFitRef.current) return;
+    const over = wrap.scrollWidth - wrap.clientWidth;
+    if (over <= 0) return;
+    setWidths((prev) => {
+      // Take it off the column being dragged; failing that, the widest resized one.
+      const keys = Object.keys(prev).filter((k) => prev[k] > MIN_COL_WIDTH && shownKeysRef.current.includes(k));
+      if (keys.length === 0) return prev;
+      const last = lastResizedRef.current;
+      const key = last && keys.includes(last) ? last : keys.reduce((a, b) => (prev[a] >= prev[b] ? a : b));
+      return { ...prev, [key]: Math.max(MIN_COL_WIDTH, prev[key] - over) };
+    });
+  }, []);
+  // Before paint, so an over-wide drag never shows a scrollbar; it re-runs until it fits.
+  useLayoutEffect(fitToWrap, [fitToWrap, widths, columns.length]);
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(fitToWrap);
+    ro.observe(wrap);
+    return () => ro.disconnect();
+  }, [fitToWrap]);
+  // Saved widths arrive after the first draw (they are fetched); a set that no longer fits —
+  // a smaller screen than they were dragged on — is cut back like any other.
+  useEffect(() => {
+    if (!savedWidths) return;
+    keepFitRef.current = true;
+    lastResizedRef.current = null;
+    setWidths(savedWidths);
+  }, [savedWidths]);
+  // The widths as they stand once a drag has settled, for onWidthsChange.
+  const widthsRef = useRef(widths);
+  widthsRef.current = widths;
+  const reportWidths = () => setTimeout(() => onWidthsChange?.(widthsRef.current), 0);
   const widthOf = (c: Column<T>) => widths[c.key] ?? c.width;
   const isFit = (c: Column<T>) => !!c.fit && widths[c.key] == null;
   const hasFit = columns.some(isFit);
@@ -95,6 +146,9 @@ export default function DataTable<T>({
     const th = e.currentTarget.parentElement as HTMLElement;
     const startX = e.clientX;
     const startWidth = th.offsetWidth;
+    const wrap = wrapRef.current;
+    if (Object.keys(widths).length === 0) keepFitRef.current = !!wrap && wrap.scrollWidth <= wrap.clientWidth;
+    lastResizedRef.current = c.key;
     resizingRef.current = true;
     document.body.classList.add("data-table-resizing");
     const move = (ev: globalThis.MouseEvent) => {
@@ -107,6 +161,7 @@ export default function DataTable<T>({
       document.body.classList.remove("data-table-resizing");
       // Cleared after the click that follows this mouseup has been dispatched.
       setTimeout(() => (resizingRef.current = false), 0);
+      reportWidths();
     };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
@@ -118,6 +173,7 @@ export default function DataTable<T>({
       delete next[c.key];
       return next;
     });
+    reportWidths();
   };
 
   const canSort = (c: Column<T>) => !!sortable && !c.noSort;

@@ -2,12 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../services/home_style.dart';
 import '../services/scanner.dart';
 import '../theme/app_colors.dart';
+import 'home_screen.dart' show HomeStylePreview;
 
-/// App settings, opened from the cog on the home screen. One section so far: setting up
-/// the plug-in handheld scanner. Sections sit in a rail down the left so more can be added
-/// without redesigning the page.
+/// App settings, opened from the cog on the home screen. Two sections, in a rail down the
+/// left: setting up the plug-in handheld scanner, and the home screen's style.
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
 
@@ -16,6 +17,8 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  int _section = 0;
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -41,7 +44,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               SizedBox(width: 230, child: _rail()),
               const SizedBox(width: 16),
-              const Expanded(child: HandheldScannerSetup()),
+              Expanded(
+                child: _section == 0
+                    ? const HandheldScannerSetup()
+                    : const HomeStyleSettings(),
+              ),
             ],
           ),
         ),
@@ -59,31 +66,42 @@ class _SettingsScreenState extends State<SettingsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-            decoration: BoxDecoration(
-              color: AppColors.background,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Row(
-              children: [
-                Icon(Icons.barcode_reader, color: AppColors.navy, size: 22),
-                SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Handheld scanner',
-                    style: TextStyle(
-                      fontFamily: 'Poppins',
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textDark,
-                    ),
+          _railItem(0, Icons.barcode_reader, 'Handheld scanner'),
+          const SizedBox(height: 6),
+          _railItem(1, Icons.dashboard_outlined, 'Home screen'),
+        ],
+      ),
+    );
+  }
+
+  Widget _railItem(int index, IconData icon, String label) {
+    final selected = _section == index;
+    return Material(
+      color: selected ? AppColors.background : AppColors.surface,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => setState(() => _section = index),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+          child: Row(
+            children: [
+              Icon(icon, color: AppColors.navy, size: 22),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  label,
+                  style: const TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textDark,
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -599,4 +617,140 @@ class _HandheldScannerSetupState extends State<HandheldScannerSetup> {
     ),
     child: Text(label),
   );
+}
+
+/// Settings > Home screen: how the two middle panels of the home screen are laid out on
+/// this tablet. Each choice carries a small picture of the real thing (sample data). Takes
+/// effect as soon as it is tapped.
+class HomeStyleSettings extends StatelessWidget {
+  const HomeStyleSettings({super.key});
+
+  static const _choices = [
+    (
+      HomeStyle.original,
+      'Original',
+      'Picking location on top, with the big Pending Loads button underneath.',
+    ),
+    (
+      HomeStyle.twin,
+      'Twin tiles',
+      'Location and Pending Loads as two equal tiles side by side, with a '
+          'Start picking bar.',
+    ),
+    (
+      HomeStyle.rail,
+      'Location rail',
+      'A narrow location column on the left and the loads themselves on the right. '
+          'Tap a load to go straight into it.',
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: ValueListenableBuilder<HomeStyle>(
+        valueListenable: HomeStylePref.current,
+        builder: (context, style, _) => ListView(
+          children: [
+            const Text(
+              'Home screen style',
+              style: TextStyle(
+                fontFamily: 'Poppins',
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textDark,
+              ),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'How the picking location and Pending Loads are laid out on this tablet.',
+              style: TextStyle(
+                fontFamily: 'Poppins',
+                fontSize: 14,
+                color: AppColors.textMuted,
+              ),
+            ),
+            const SizedBox(height: 18),
+            for (final (value, title, detail) in _choices)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Material(
+                  color: value == style
+                      ? AppColors.background
+                      : AppColors.surface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(
+                      color: value == style
+                          ? AppColors.navy
+                          : AppColors.borderPanel,
+                      width: value == style ? 2 : 1,
+                    ),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => HomeStylePref.set(value),
+                    child: Padding(
+                      padding: const EdgeInsets.all(18),
+                      child: Row(
+                        children: [
+                          Icon(
+                            value == style
+                                ? Icons.radio_button_checked
+                                : Icons.radio_button_unchecked,
+                            color: value == style
+                                ? AppColors.navy
+                                : AppColors.textLight,
+                            size: 26,
+                          ),
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  value == HomeStyle.original
+                                      ? '$title (default)'
+                                      : title,
+                                  style: const TextStyle(
+                                    fontFamily: 'Poppins',
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.textDark,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  detail,
+                                  style: const TextStyle(
+                                    fontFamily: 'Poppins',
+                                    fontSize: 14,
+                                    color: AppColors.textMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 16),
+                          SizedBox(
+                            width: 340,
+                            height: 150,
+                            child: HomeStylePreview(style: value),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }

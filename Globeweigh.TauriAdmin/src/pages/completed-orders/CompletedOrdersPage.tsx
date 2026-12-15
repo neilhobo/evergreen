@@ -15,7 +15,7 @@ import {
   getOrderEditItems,
   deleteOrder,
 } from "../../api/dispatch";
-import { fmtDate, fmtDateTime, fmtQty, todayInput } from "../../format";
+import { fmtDateTime, fmtDelivery, fmtQty, todayInput } from "../../format";
 import { AdminUserDto } from "../../types";
 import DeliveryNoteModal from "./DeliveryNoteModal";
 import DispatchOrderEditModal from "../dispatch/DispatchOrderEditModal";
@@ -389,7 +389,7 @@ export default function CompletedOrdersPage({ user, onViewOrder, mine = false }:
                 <Field label="Trailer No" value={selected.trailerNo} />
                 <Field
                   label="Delivery"
-                  value={selected.deliveryDate ? fmtDate(selected.deliveryDate) : "ASAP"}
+                  value={fmtDelivery(selected.deliveryDate, selected.deliveryIsWeek, true)}
                 />
                 <Field label="Dispatched" value={fmtDateTime(selected.dateDispatched)} />
               </section>

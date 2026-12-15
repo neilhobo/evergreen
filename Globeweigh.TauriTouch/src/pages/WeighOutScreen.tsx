@@ -32,7 +32,8 @@ export default function WeighOutScreen({ onOpenSettings }: Props) {
 
   async function refresh() {
     try {
-      const list = await getPending();
+      // An empty 200 body parses to undefined (api/client.ts); rendering that would throw.
+      const list = (await getPending()) ?? [];
       setPending(list);
       setSelected((cur) => (cur ? list.find((r) => r.id === cur.id) ?? null : null));
       setError(null);

@@ -9,6 +9,21 @@ export function fmtDate(iso: string | null | undefined): string {
   return `${dd}/${mm}/${d.getFullYear()}`;
 }
 
+// An order's delivery: "ASAP" (no date), the day, or — when the order is for a week rather
+// than a day (deliveryIsWeek; the date is that week's Monday) — "W/C 30/11/2026". long spells
+// it out ("Week commencing 30/11/2026") where there is room.
+export function fmtDelivery(iso: string | null | undefined, isWeek?: boolean | null, long = false): string {
+  if (!iso) return "ASAP";
+  return isWeek ? `${long ? "Week commencing" : "W/C"} ${fmtDate(iso)}` : fmtDate(iso);
+}
+
+// yyyy-MM-dd of the Monday of the week a day falls in (today's when none is given).
+export function mondayOf(day?: string | Date | null): string {
+  const d = day ? new Date(day) : new Date();
+  const m = new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7));
+  return toDateInput(m.toISOString());
+}
+
 export function fmtDateTime(iso: string | null | undefined): string {
   if (!iso) return "";
   const d = new Date(iso);

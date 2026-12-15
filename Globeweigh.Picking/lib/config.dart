@@ -12,6 +12,10 @@ class AppConfig {
   /// The Globeweigh.Api targets — all on port 5099.
   static const String _localBaseUrl = 'http://192.168.1.140:5099'; // dev PC, office LAN
   static const String _prodBaseUrl = 'http://192.168.250.5:5099'; // production server
+  // The same production server from off site (a tablet on 4G at another yard), through the
+  // Cloudflare tunnel the office web app uses. Only tried when the site server can't be
+  // reached; the tablet proves itself there with its device key (services/device_key.dart).
+  static const String _remoteBaseUrl = 'https://evergreen.specdigital.com';
   // The Android emulator NATs the host's loopback to 10.0.2.2, so the dev API
   // (bound on the host at 0.0.0.0:5099) is reachable there from inside the AVD.
   static const String _emulatorBaseUrl = 'http://10.0.2.2:5099';
@@ -27,7 +31,56 @@ class AppConfig {
 
   /// The target the current [apiBaseUrl] points at — drives the dev-only DB badge.
   static DbTarget get currentTarget =>
-      apiBaseUrl == _prodBaseUrl ? DbTarget.prod : DbTarget.local;
+      apiBaseUrl == _prodBaseUrl || apiBaseUrl == _remoteBaseUrl
+      ? DbTarget.prod
+      : DbTarget.local;
+
+  /// Talking to the production server over the site's own network.
+  static bool get onSiteServer => apiBaseUrl == _prodBaseUrl && _answered;
+
+  /// Talking to the production server through the remote (off-site) connection.
+  static bool get isRemote => apiBaseUrl == _remoteBaseUrl;
+
+  // Whether the current [apiBaseUrl] answered the last time it was probed.
+  static bool _answered = false;
+
+  // A debug build pinned to one target (the in-app switcher, GW_TARGET, the emulator):
+  // [refresh] leaves it alone.
+  static bool _pinned = false;
+
+  static DateTime? _lastRefresh;
+
+  /// Re-check which connection to use — called every minute from the home screen, when the
+  /// app comes back to the foreground, and (throttled) when a call fails. The site server
+  /// always wins when it answers; the remote connection is the fallback, so a tablet
+  /// carried off site moves over by itself and moves back when it returns. Never prompts.
+  static Future<void> refresh({bool force = true}) async {
+    if (_pinned) return;
+    final now = DateTime.now();
+    if (!force &&
+        _lastRefresh != null &&
+        now.difference(_lastRefresh!) < const Duration(seconds: 10)) {
+      return;
+    }
+    _lastRefresh = now;
+    if (await _reachable(_prodBaseUrl)) {
+      apiBaseUrl = _prodBaseUrl;
+      _answered = true;
+      return;
+    }
+    // On the office dev network and still talking to the dev PC: stay there.
+    if (apiBaseUrl == _localBaseUrl && await _reachable(_localBaseUrl)) {
+      _answered = true;
+      return;
+    }
+    if (await _reachable(_remoteBaseUrl, timeoutMs: 5000)) {
+      apiBaseUrl = _remoteBaseUrl;
+      _answered = true;
+      return;
+    }
+    // Nothing answers (no signal). Keep the current target; calls fail until one does.
+    _answered = false;
+  }
 
   /// Choose the API target by *probing which server actually answers*, ordered by a network
   /// hint so the common case is instant. The subnet alone is NOT reliable — a customer site's
@@ -36,10 +89,12 @@ class AppConfig {
   /// No permissions or location services needed.
   static Future<void> resolve() async {
     // Dev-only manual override wins over auto-probing (release builds always auto-detect).
+    _pinned = false;
     if (kDebugMode) {
       final override = await getDbTargetOverride();
       if (override != null) {
         apiBaseUrl = await _urlForTarget(override);
+        _pinned = true;
         return;
       }
       // No saved override — honor a build-time default target if one was passed via
@@ -48,10 +103,18 @@ class AppConfig {
       const define = String.fromEnvironment('GW_TARGET');
       if (define == 'prod') {
         apiBaseUrl = _prodBaseUrl;
+        _pinned = true;
         return;
       }
       if (define == 'local') {
         apiBaseUrl = await _urlForTarget(DbTarget.local);
+        _pinned = true;
+        return;
+      }
+      // GW_TARGET=remote: try the off-site connection from a dev build.
+      if (define == 'remote') {
+        apiBaseUrl = _remoteBaseUrl;
+        _pinned = true;
         return;
       }
     }
@@ -66,6 +129,7 @@ class AppConfig {
       // The emulator can only ever reach the host dev API.
       if (has('10.0.2.')) {
         apiBaseUrl = _emulatorBaseUrl;
+        _pinned = true;
         return;
       }
 
@@ -78,8 +142,15 @@ class AppConfig {
       for (final base in candidates) {
         if (await _reachable(base)) {
           apiBaseUrl = base;
+          _answered = true;
           return;
         }
+      }
+      // Neither site answers: off site (4G). Use the remote connection if it is there.
+      if (await _reachable(_remoteBaseUrl, timeoutMs: 5000)) {
+        apiBaseUrl = _remoteBaseUrl;
+        _answered = true;
+        return;
       }
       // Neither answered (e.g. server down / WiFi not ready) — keep the best guess; the app
       // will retry on its own polls and recover once a server is reachable.
@@ -136,14 +207,14 @@ class AppConfig {
 
   /// True if the API at [base] answers within a short timeout. Any HTTP response counts —
   /// we only care that the server is reachable, not the status code.
-  static Future<bool> _reachable(String base) async {
+  static Future<bool> _reachable(String base, {int timeoutMs = 1200}) async {
     final client = HttpClient()
-      ..connectionTimeout = const Duration(milliseconds: 1000);
+      ..connectionTimeout = Duration(milliseconds: timeoutMs);
     try {
       final req = await client
           .getUrl(Uri.parse('$base/api/picking/pending'))
-          .timeout(const Duration(milliseconds: 1200));
-      final resp = await req.close().timeout(const Duration(milliseconds: 1200));
+          .timeout(Duration(milliseconds: timeoutMs));
+      final resp = await req.close().timeout(Duration(milliseconds: timeoutMs));
       await resp.drain<void>();
       return true;
     } catch (_) {

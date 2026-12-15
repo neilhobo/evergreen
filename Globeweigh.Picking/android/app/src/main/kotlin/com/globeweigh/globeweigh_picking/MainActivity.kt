@@ -5,13 +5,20 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioManager
+import android.Manifest
+import android.content.pm.PackageManager
 import android.media.ToneGenerator
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.KeyEvent
 import android.view.WindowManager
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
@@ -24,6 +31,8 @@ class MainActivity : FlutterActivity() {
     private val scannerChannelName = "globeweigh/scanner"
     private var scanChannel: MethodChannel? = null
     private var toneGen: ToneGenerator? = null
+    // Copies a downloaded release APK to Android's installer off the UI thread.
+    private val updateExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     // Receives the DataWedge scan broadcast and forwards the decoded data to Flutter.
     private val scanReceiver = object : BroadcastReceiver() {
@@ -65,9 +74,39 @@ class MainActivity : FlutterActivity() {
 
         MethodChannel(messenger, "globeweigh/app").setMethodCallHandler { call, result ->
             when (call.method) {
+                "getWifi" -> result.success(wifiState())
+                "requestWifiNamePermission" -> result.success(requestWifiNamePermission())
                 "restart" -> {
                     result.success(null)
                     restartApp()
+                }
+                "openInternetPanel" -> result.success(openInternetPanel())
+                else -> result.notImplemented()
+            }
+        }
+
+        // In-app release update: Flutter downloads the APK, this installs it (AppUpdater.kt).
+        val updaterChannel = MethodChannel(messenger, "globeweigh/updater")
+        AppUpdater.onStatus = { status, message ->
+            runOnUiThread {
+                updaterChannel.invokeMethod("status", mapOf("status" to status, "message" to message))
+            }
+        }
+        updaterChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "install" -> {
+                    val path = call.argument<String>("path") ?: ""
+                    val sha256 = call.argument<String>("sha256")
+                    updateExecutor.execute {
+                        try {
+                            AppUpdater.install(applicationContext, path, sha256)
+                            runOnUiThread { result.success(null) }
+                        } catch (e: Exception) {
+                            runOnUiThread {
+                                result.error("install", e.message ?: "Could not install the update", null)
+                            }
+                        }
+                    }
                 }
                 else -> result.notImplemented()
             }
@@ -109,6 +148,60 @@ class MainActivity : FlutterActivity() {
         startActivity(Intent.makeRestartActivityTask(component))
         // A beat for the start request to leave the process before it dies.
         Handler(Looper.getMainLooper()).postDelayed({ Runtime.getRuntime().exit(0) }, 150)
+    }
+
+    // Android's own Wi-Fi + mobile-data switches, slid up over the app (Android 10+) so the
+    // picker can turn the SIM on or off without leaving it. An ordinary app is not allowed
+    // to flip mobile data itself; showing the system's switches is as close as it gets.
+    private fun openInternetPanel(): Boolean {
+        val candidates = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
+            }
+            add(Intent(Settings.ACTION_DATA_ROAMING_SETTINGS))
+            add(Intent(Settings.ACTION_WIRELESS_SETTINGS))
+        }
+        for (intent in candidates) {
+            try {
+                startActivity(intent)
+                return true
+            } catch (_: Exception) {
+                // This tablet has no such screen: try the next.
+            }
+        }
+        return false
+    }
+
+    // Whether the tablet is on Wi-Fi, and that network's name when Android will tell us —
+    // it only does with the location permission granted and location switched on; otherwise
+    // the name comes back as "<unknown ssid>" and we report it as null.
+    private fun wifiState(): Map<String, Any?> {
+        var connected = false
+        var ssid: String? = null
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+            connected = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            if (connected) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                @Suppress("DEPRECATION")
+                val raw = wm.connectionInfo?.ssid?.trim('"')
+                if (!raw.isNullOrBlank() && raw != "<unknown ssid>" && raw != "0x") ssid = raw
+            }
+        } catch (_: Exception) {
+            // Best-effort — the Dart side falls back to whether the site server answers.
+        }
+        return mapOf("connected" to connected, "ssid" to ssid)
+    }
+
+    // Asks once for the permission Android wants before it reveals the Wi-Fi name. Returns
+    // whether it is already granted; the answer to the prompt is picked up by the next
+    // getWifi call.
+    private fun requestWifiNamePermission(): Boolean {
+        val perm = Manifest.permission.ACCESS_FINE_LOCATION
+        if (ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED) return true
+        ActivityCompat.requestPermissions(this, arrayOf(perm), 4711)
+        return false
     }
 
     // Distinct error tone for a bad scan (duplicate pallet, wrong product, etc.).

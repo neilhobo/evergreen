@@ -4,7 +4,6 @@ import { AdminUserDto, UserRole, hasRole, isSuperAdmin as userIsSuperAdmin } fro
 import { rememberOpenPage, takeResumePage } from "../components/resumeAfterRefresh";
 import { SessionContext } from "../session";
 import { FeaturesProvider, useFeatures } from "../features";
-import { FEATURE } from "../api/features";
 import { getOilTanksAccessMe } from "../api/oilTanks";
 import { isLocalDb } from "../config";
 import ComingSoon from "../components/ComingSoon";
@@ -60,14 +59,13 @@ const MAIN_NAV: NavItem[] = [
   { key: "hauliers", label: "Hauliers", icon: "Intake-96.png" },
   // The Sage 50 integration (pages/sage-link). Gated with Admin below: an office tool.
   { key: "sage-link", label: "Sage Link", icon: "sage-96.svg", sage: true },
-  // Reports (pages/reports) — built on the Sage sales mirror; gated with Admin, and staged.
+  // Reports (pages/reports) — built on the Sage sales mirror; gated with Admin.
   { key: "reports", label: "Reports", icon: "Reports-96.png" },
   { key: "admin", label: "Admin", icon: "admin-96.png" },
   { key: "gate-barrier", label: "Gate/Barrier", icon: "gate-96.png" },
   // Oil Tanks (pages/oil-tanks) — the site's Specgauge oil-tank sensors.
   { key: "oil-tanks", label: "Oil Tanks", icon: "oil-tank-96.svg" },
-  // Annual Leave (pages/annual-leave) — staff holiday entitlement. Staged: the super-admin only
-  // (lavender) until switched on in Super Admin > Staging, then office admins as well.
+  // Annual Leave (pages/annual-leave) — staff holiday entitlement. Office admins (and the super-admin).
   { key: "annual-leave", label: "Annual Leave", icon: "annual-leave-96.svg" },
   // The weighbridge door intercoms' page (connection, ring log, cameras) is in Super Admin >
   // Intercom since 2026-11-03. Calls themselves come through the overlay on every page.
@@ -96,20 +94,13 @@ const ADMIN_NAV: NavItem[] = [
 // The nav this user actually gets. One source of truth: the sidebar renders it, and the
 // after-refresh resume looks the saved page up in it, so a page hidden from this user (or
 // a dev-only one on a deployed build) can never be restored into.
-// Which staged items are switched on (Super Admin > Staging), and whether this user is one of
-// those picked to see Oil Tanks (Super Admin > Oil Tanks) — both answers the server gives
-// after sign-in, so both are handled the same way.
+// Whether this user is one of those picked to see Oil Tanks (Super Admin > Oil Tanks) — an
+// answer the server gives after sign-in.
 interface Staged {
-  sageLinkOn: boolean;
-  reportsOn: boolean;
   oilTanksOn: boolean;
-  annualLeaveOn: boolean;
 }
 const ALL_STAGED_ON: Staged = {
-  sageLinkOn: true,
-  reportsOn: true,
   oilTanksOn: true,
-  annualLeaveOn: true,
 };
 
 function navFor(user: AdminUserDto, staged: Staged): { main: NavItem[]; admin: NavItem[] } {
@@ -131,12 +122,7 @@ function navFor(user: AdminUserDto, staged: Staged): { main: NavItem[]; admin: N
         (item) =>
           visible(item) &&
           ((item.key !== "admin" && item.key !== "sage-link" && item.key !== "reports") || dataSetupVisible) &&
-          // Staged, but the super-admin sees it either way (that is how it gets tried first);
-          // once switched on, the office admins too.
-          (item.key !== "annual-leave" || superAdmin || (staged.annualLeaveOn && dataSetupVisible)) &&
-          // Staged (Super Admin > Staging) until the client is ready for them.
-          (item.key !== "sage-link" || staged.sageLinkOn) &&
-          (item.key !== "reports" || staged.reportsOn) &&
+          (item.key !== "annual-leave" || superAdmin || dataSetupVisible) &&
           // Per user, chosen in Super Admin > Oil Tanks.
           (item.key !== "oil-tanks" || staged.oilTanksOn),
       ),
@@ -175,9 +161,7 @@ export default function MainWindow({ user, onSignOut, onUserUpdated, onSwitchUse
 }
 
 function MainWindowBody({ user }: { user: AdminUserDto }) {
-  // Sage Link is staged: in the nav only once it is switched on in Super Admin > Staging. Off
-  // until the flags arrive, so it appears a moment after sign-in rather than flashing away.
-  const { isOn, loaded: flagsLoaded } = useFeatures();
+  const { loaded: flagsLoaded } = useFeatures();
   // Oil Tanks is per user: asked once, off until the answer comes (and off if it never does).
   const [oilTanksOn, setOilTanksOn] = useState(false);
   const [oilTanksLoaded, setOilTanksLoaded] = useState(false);
@@ -189,10 +173,7 @@ function MainWindowBody({ user }: { user: AdminUserDto }) {
   }, []);
   const featuresLoaded = flagsLoaded && oilTanksLoaded;
   const staged: Staged = {
-    sageLinkOn: isOn(FEATURE.sageLink),
-    reportsOn: isOn(FEATURE.reports),
     oilTanksOn,
-    annualLeaveOn: isOn(FEATURE.annualLeave),
   };
   // Lazy initialiser: reads (and clears) the resume marker once, on the first render. The
   // resume looks the page up as if every staged item were on — the flags have not arrived
@@ -228,11 +209,10 @@ function MainWindowBody({ user }: { user: AdminUserDto }) {
     if (!featuresLoaded) return;
     if (![...mainNav, ...adminNav].some((item) => item.key === selected.key)) setSelected(mainNav[0]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [staged.sageLinkOn, staged.reportsOn, staged.oilTanksOn, staged.annualLeaveOn, featuresLoaded]);
+  }, [staged.oilTanksOn, featuresLoaded]);
 
   function renderNavItem(item: NavItem) {
-    // Annual Leave while still staged is the super-admin's alone: drawn in the restricted style.
-    const restricted = item.dev || item.superAdmin || (item.key === "annual-leave" && !staged.annualLeaveOn);
+    const restricted = item.dev || item.superAdmin;
     return (
       <li
         key={item.key}

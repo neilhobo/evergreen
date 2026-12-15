@@ -6,7 +6,7 @@ import OrderGrids from "../../widgets/OrderGrids";
 import { confirmUnpick } from "../../widgets/unpick";
 import { messageDialog } from "../../components/confirmDialog";
 import DeliveryNoteModal from "./DeliveryNoteModal";
-import { fmtDate, fmtDateTime, fmtM3, fmtQty } from "../../format";
+import { fmtDateTime, fmtDelivery, fmtM3, fmtQty } from "../../format";
 import {
   DispatchOrder,
   DispatchOrderItem,
@@ -187,7 +187,7 @@ export default function OrderDetailPanel({ order, onClose, onViewLoad, covered =
             <Field label="Trailer No" value={order.trailerNo} />
             <Field
               label="Delivery"
-              value={order.deliveryDate ? fmtDate(order.deliveryDate) : "ASAP"}
+              value={fmtDelivery(order.deliveryDate, order.deliveryIsWeek, true)}
             />
           </section>
 
@@ -262,6 +262,7 @@ export default function OrderDetailPanel({ order, onClose, onViewLoad, covered =
                 )
               }
             />
+            {detail?.aprilPayment && <Field label="April Payment" value="Yes, preseason order" />}
             {/* The paper that travels with the load, or the copy the office files. */}
             <button type="button" className={styles.docketBtn} onClick={() => setDocOpen("note")}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>

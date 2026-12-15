@@ -15,18 +15,34 @@ export default function EmailedMark({ sentAt, sentTo, label = "Emailed" }: Props
   if (!sentAt) return null;
   return (
     <span className="dsp-emailed" title={`${label} ${fmtDateTime(sentAt)} to ${sentTo ?? ""}`}>
-      <svg
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden
-      >
-        <rect x="3" y="5" width="18" height="14" rx="2" />
-        <path d="M3 7l9 6 9-6" />
-      </svg>
+      <Envelope />
     </span>
+  );
+}
+
+// The Emailed column's header: the same envelope in the header's own colour instead of the
+// word, so the (best-fit) column is only as wide as the icon. Hover says "Emailed".
+export function EmailedHeader() {
+  return (
+    <span className="dsp-emailed dsp-emailed-head" title="Emailed" aria-label="Emailed">
+      <Envelope />
+    </span>
+  );
+}
+
+function Envelope() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="M3 7l9 6 9-6" />
+    </svg>
   );
 }

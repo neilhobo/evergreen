@@ -2441,15 +2441,16 @@ class _PickingListScreenState extends State<PickingListScreen> {
   void _onCubicMeterTap(PickItem line) {
     final marks = _palletsFor(line);
     if (marks.isEmpty) {
-      // The density goes on the order line first; saving it is what marks the line picked.
+      // The quantity loaded and its density go on the order line first; saving them is
+      // what marks the line picked.
       _dialogOpen = true;
-      showDialog<double>(
+      showDialog<({double quantity, double density})>(
         context: context,
         barrierDismissible: false,
-        builder: (_) => _DensityDialog(line: line),
-      ).then((density) {
+        builder: (_) => _BulkPickDialog(line: line),
+      ).then((v) {
         _dialogOpen = false;
-        if (density != null) _markPicked(line, density);
+        if (v != null) _markPicked(line, v.quantity, v.density);
         _focusScanner();
       });
       return;
@@ -2464,7 +2465,7 @@ class _PickingListScreenState extends State<PickingListScreen> {
           style: TextStyle(fontFamily: 'Poppins', fontWeight: FontWeight.w700),
         ),
         content: Text(
-          '${line.productDescription ?? 'This line'} (${line.quantity} m³) will go back to not picked.',
+          '${line.productDescription ?? 'This line'} (${line.quantityText} m³) will go back to not picked.',
           textAlign: TextAlign.center,
           style: const TextStyle(fontFamily: 'Poppins'),
         ),
@@ -2497,7 +2498,7 @@ class _PickingListScreenState extends State<PickingListScreen> {
     });
   }
 
-  Future<void> _markPicked(PickItem line, double density) async {
+  Future<void> _markPicked(PickItem line, double quantity, double density) async {
     if (_busy) return;
     _busy = true;
     try {
@@ -2506,11 +2507,22 @@ class _PickingListScreenState extends State<PickingListScreen> {
         orderId: line.orderId,
         productId: line.productId,
         density: density,
+        quantity: quantity,
         userId: Session.userId,
       );
       if (!mounted) return;
       if (r.isOk || r.status == 'alreadyComplete') {
+        var shown = line;
         setState(() {
+          // The entered m³ is now the order line's quantity — show it on the row. (Not on
+          // alreadyComplete: another tablet marked it first and its figures stand.)
+          if (r.isOk) {
+            final i = _rows?.indexWhere((x) => _key(x) == _key(line)) ?? -1;
+            if (i >= 0) {
+              shown = line.withQuantity(quantity);
+              _rows![i] = shown;
+            }
+          }
           final marks = _picked.putIfAbsent(_key(line), () => []);
           if (marks.isEmpty) {
             marks.add(
@@ -2526,8 +2538,8 @@ class _PickingListScreenState extends State<PickingListScreen> {
           _status = _ScanStatus.ok;
           _statusTitle = line.productDescription;
           _statusSub =
-              'Marked as picked  ·  ${line.quantity} m³  ·  density ${density.toStringAsFixed(2)}';
-          _statusLine = line;
+              'Marked as picked  ·  ${shown.quantityText} m³  ·  density ${density.toStringAsFixed(2)}';
+          _statusLine = shown;
         });
         HapticFeedback.selectionClick();
         _tick.value++;
@@ -3234,7 +3246,7 @@ class _PickRow extends StatelessWidget {
                     item.isPos
                         ? 'Point-of-sale board  ·  no scan needed'
                         : item.isCubicMeter
-                        ? '${item.quantity} m³  ·  no scan needed'
+                        ? '${item.quantityText} m³  ·  no scan needed'
                         : [
                             if (item.size != null) 'Size ${item.size}',
                             if (item.upp > 0) 'UPP ${item.upp}',
@@ -3294,42 +3306,85 @@ class _PickRow extends StatelessWidget {
   }
 }
 
-/// Tapping an unpicked cubic meter line (raw peat): the picker enters the load's density
-/// (kg/m³, up to 2 decimals). Returns it on Save — which then marks the line picked — or
-/// null on Cancel.
-class _DensityDialog extends StatefulWidget {
+/// Tapping an unpicked cubic meter line (bulk / raw peat): the picker enters the quantity
+/// that went on (m³) and the load's density (kg/m³), each up to 2 decimals. Both are
+/// required — the office books a bulk line as 1 because the volume is not known until it is
+/// loaded, so the quantity entered here becomes the order line's quantity. Returns both on
+/// Save — which then marks the line picked — or null on Cancel.
+class _BulkPickDialog extends StatefulWidget {
   final PickItem line;
-  const _DensityDialog({required this.line});
+  const _BulkPickDialog({required this.line});
 
   @override
-  State<_DensityDialog> createState() => _DensityDialogState();
+  State<_BulkPickDialog> createState() => _BulkPickDialogState();
 }
 
-class _DensityDialogState extends State<_DensityDialog> {
-  final _ctrl = TextEditingController();
+class _BulkPickDialogState extends State<_BulkPickDialog> {
+  final _qtyCtrl = TextEditingController();
+  final _densityCtrl = TextEditingController();
+  final _densityFocus = FocusNode();
 
   @override
   void dispose() {
-    _ctrl.dispose();
+    _qtyCtrl.dispose();
+    _densityCtrl.dispose();
+    _densityFocus.dispose();
     super.dispose();
   }
 
-  double? get _value {
-    final v = double.tryParse(_ctrl.text.trim());
-    return v != null && v > 0 ? v : null;
+  static double? _parse(TextEditingController c) {
+    final v = double.tryParse(c.text.trim());
+    return v != null && v > 0 ? double.parse(v.toStringAsFixed(2)) : null;
   }
 
+  bool get _valid => _parse(_qtyCtrl) != null && _parse(_densityCtrl) != null;
+
   void _save() {
-    final v = _value;
-    if (v == null) return;
-    Navigator.of(context).pop(double.parse(v.toStringAsFixed(2)));
+    final q = _parse(_qtyCtrl);
+    final d = _parse(_densityCtrl);
+    if (q == null || d == null) return;
+    Navigator.of(context).pop((quantity: q, density: d));
+  }
+
+  Widget _field({
+    required String label,
+    required String unit,
+    required TextEditingController ctrl,
+    required bool first,
+  }) {
+    return TextField(
+      controller: ctrl,
+      autofocus: first,
+      focusNode: first ? null : _densityFocus,
+      textAlign: TextAlign.center,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      // Digits with at most 2 decimals.
+      inputFormatters: [
+        FilteringTextInputFormatter.allow(RegExp(r'^\d{0,7}(\.\d{0,2})?')),
+      ],
+      textInputAction: first ? TextInputAction.next : TextInputAction.done,
+      style: const TextStyle(
+        fontFamily: 'Poppins',
+        fontSize: 24,
+        fontWeight: FontWeight.w700,
+      ),
+      decoration: InputDecoration(
+        labelText: label,
+        floatingLabelBehavior: FloatingLabelBehavior.always,
+        hintText: '0.00',
+        suffixText: unit,
+        border: const OutlineInputBorder(),
+      ),
+      onChanged: (_) => setState(() {}),
+      onSubmitted: (_) => first ? _densityFocus.requestFocus() : _save(),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
       title: const Text(
-        'Enter Density',
+        'Enter Quantity & Density',
         textAlign: TextAlign.center,
         style: TextStyle(fontFamily: 'Poppins', fontWeight: FontWeight.w700),
       ),
@@ -3339,41 +3394,27 @@ class _DensityDialogState extends State<_DensityDialog> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              '${widget.line.productDescription ?? 'This line'}  ·  ${widget.line.quantity} m³\n'
-              'Saving the density marks the line as picked.',
+              '${widget.line.productDescription ?? 'This line'}\n'
+              'Saving marks the line as picked.',
               textAlign: TextAlign.center,
               style: const TextStyle(
                 fontFamily: 'Poppins',
                 color: AppColors.textLight,
               ),
             ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _ctrl,
-              autofocus: true,
-              textAlign: TextAlign.center,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              // Digits with at most 2 decimals.
-              inputFormatters: [
-                FilteringTextInputFormatter.allow(
-                  RegExp(r'^\d{0,7}(\.\d{0,2})?'),
-                ),
-              ],
-              textInputAction: TextInputAction.done,
-              style: const TextStyle(
-                fontFamily: 'Poppins',
-                fontSize: 24,
-                fontWeight: FontWeight.w700,
-              ),
-              decoration: const InputDecoration(
-                hintText: '0.00',
-                suffixText: 'kg/m³',
-                border: OutlineInputBorder(),
-              ),
-              onChanged: (_) => setState(() {}),
-              onSubmitted: (_) => _save(),
+            const SizedBox(height: 20),
+            _field(
+              label: 'Quantity loaded',
+              unit: 'm³',
+              ctrl: _qtyCtrl,
+              first: true,
+            ),
+            const SizedBox(height: 18),
+            _field(
+              label: 'Density',
+              unit: 'kg/m³',
+              ctrl: _densityCtrl,
+              first: false,
             ),
           ],
         ),
@@ -3384,7 +3425,7 @@ class _DensityDialogState extends State<_DensityDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: _value == null ? null : _save,
+          onPressed: _valid ? _save : null,
           style: FilledButton.styleFrom(
             backgroundColor: const Color(0xFF16A34A),
           ),

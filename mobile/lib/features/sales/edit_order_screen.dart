@@ -41,6 +41,7 @@ class _EditOrderScreenState extends ConsumerState<EditOrderScreen> {
   final _picking = TextEditingController();
   final _rep = TextEditingController();
   bool _hasPos = false;
+  bool _aprilPayment = false;
   List<OrderItem> _items = [];
   Map<int, double> _zonePrices = {};
   Map<int, double> _customerPrices = {};
@@ -49,6 +50,13 @@ class _EditOrderScreenState extends ConsumerState<EditOrderScreen> {
 
   SalesOrder? get _existing => widget.existing;
   bool get _office => widget.mode != OrderEditMode.rep;
+
+  /// A line may be priced from another price file (TauriAdmin's Change in My
+  /// Orders). Here the office gets it too, on a new order or one it is approving.
+  CustomerZone? get _changeZone {
+    final c = _customer;
+    return c == null || c.costingZoneId <= 0 ? null : CustomerZone(c.costingZoneId, c.costingZone);
+  }
 
   @override
   void initState() {
@@ -62,6 +70,7 @@ class _EditOrderScreenState extends ConsumerState<EditOrderScreen> {
       _picking.text = o.pickingComments ?? '';
       _rep.text = o.repComments ?? '';
       _hasPos = o.hasPos;
+      _aprilPayment = o.aprilPayment;
       _items = [...o.items];
       WidgetsBinding.instance.addPostFrameCallback((_) => _loadExistingCustomer(o));
     } else if (widget.customer != null) {
@@ -203,6 +212,7 @@ class _EditOrderScreenState extends ConsumerState<EditOrderScreen> {
       zonePrices: _zonePrices,
       customerPrices: _customerPrices,
       taken: _items.map((i) => i.productId).toSet(),
+      changeZone: _changeZone,
     );
     if (item != null) setState(() => _items = [..._items, item]);
   }
@@ -218,6 +228,7 @@ class _EditOrderScreenState extends ConsumerState<EditOrderScreen> {
       item: i,
       zonePrice: _zonePrices[p.id],
       customerPrice: _customerPrices[p.id],
+      changeZone: _changeZone,
     );
     if (r == null) return;
     setState(() {
@@ -256,6 +267,7 @@ class _EditOrderScreenState extends ConsumerState<EditOrderScreen> {
       pickingComments: t(_picking),
       repComments: t(_rep),
       hasPos: _hasPos,
+      aprilPayment: _aprilPayment,
       items: _items,
     );
   }
@@ -340,6 +352,9 @@ class _EditOrderScreenState extends ConsumerState<EditOrderScreen> {
     final o = _existing;
     final address = _addresses.where((a) => a.id == _addressId).firstOrNull;
     final pallets = _items.fold(0.0, (n, i) => n + (i.quantity ?? 0));
+    final zoneNames = _items.any((i) => i.costingZoneId != null)
+        ? ref.watch(costingZoneNamesProvider).valueOrNull ?? const <int, String>{}
+        : const <int, String>{};
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -440,6 +455,9 @@ class _EditOrderScreenState extends ConsumerState<EditOrderScreen> {
                           _Line(
                             item: i,
                             product: products[i.productId],
+                            zoneName: i.costingZoneId == null
+                                ? null
+                                : zoneNames[i.costingZoneId] ?? 'another price file',
                             onTap: () => _editItem(k),
                             onMinus: () => _step(k, -1),
                             onPlus: () => _step(k, 1),
@@ -460,6 +478,8 @@ class _EditOrderScreenState extends ConsumerState<EditOrderScreen> {
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   ),
                 ),
+                const SizedBox(height: 14),
+                _AprilPayment(value: _aprilPayment, onChanged: _busy ? null : (v) => setState(() => _aprilPayment = v)),
                 const SizedBox(height: 18),
                 const SectionLabel('Comments (print on the delivery note)'),
                 TextField(
@@ -613,12 +633,16 @@ class _Field extends StatelessWidget {
 class _Line extends StatelessWidget {
   final OrderItem item;
   final Product? product;
+
+  /// The price file the line is priced from when it isn't the customer's.
+  final String? zoneName;
   final VoidCallback onTap;
   final VoidCallback onMinus;
   final VoidCallback onPlus;
   const _Line({
     required this.item,
     required this.product,
+    this.zoneName,
     required this.onTap,
     required this.onMinus,
     required this.onPlus,
@@ -649,6 +673,11 @@ class _Line extends StatelessWidget {
                     ].join(' · '),
                     style: const TextStyle(fontSize: 12, color: Color(0xFF556070)),
                   ),
+                  if (zoneName != null)
+                    Text(
+                      zoneName!,
+                      style: const TextStyle(fontSize: 11, color: Color(0xFF1D4ED8), fontWeight: FontWeight.w500),
+                    ),
                 ],
               ),
             ),
@@ -693,4 +722,48 @@ class _StepBtn extends StatelessWidget {
       child: Icon(icon, size: 18, semanticLabel: label),
     ),
   );
+}
+
+/// The April Payment tick: a preseason order, paid for in April. A flag for
+/// the office (the reps used to type it into the notes).
+class _AprilPayment extends StatelessWidget {
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+  const _AprilPayment({required this.value, this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: value ? const Color(0xFFFFFBEB) : Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(color: value ? const Color(0xFFFCD34D) : const Color(0xFFD5DBE4)),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onChanged == null ? null : () => onChanged!(!value),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(2, 2, 12, 2),
+          child: Row(
+            children: [
+              Checkbox(
+                value: value,
+                onChanged: onChanged == null ? null : (v) => onChanged!(v ?? false),
+                activeColor: const Color(0xFFB45309),
+              ),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('April Payment', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                    Text('Preseason order', style: TextStyle(fontSize: 12, color: Color(0xFF556070))),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

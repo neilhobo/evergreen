@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Globeweigh.Api.Auth;
 using Globeweigh.Api.Data;
+using Globeweigh.Api.Data.Auditing;
 using Globeweigh.Api.Data.Entities;
 using Globeweigh.Api.Data.ReadModels;
 using Globeweigh.Api.Services;
@@ -245,6 +246,7 @@ public class DispatchController : ControllerBase
             pickingComments = order.PickingComments,
             repComments = order.RepComments,
             hasPos = order.HasPos,
+            aprilPayment = order.AprilPayment,
             addressId = order.AddressId,
             salesRepId = order.SalesRepId,
             salesRepName = order.SalesRepId is { } rep
@@ -1469,12 +1471,14 @@ public class DispatchController : ControllerBase
             OrderTypeId = 0,
             CustomerId = input.CustomerId,
             HaulierId = input.HaulierId,
-            DeliveryDate = input.DeliveryDate,
+            DeliveryDate = DeliveryWeek.Date(input.DeliveryDate, input.DeliveryIsWeek ?? false),
+            DeliveryIsWeek = input.DeliveryDate != null && (input.DeliveryIsWeek ?? false),
             PoNumber = input.PoNumber,
             Comments = input.Comments,
             PickingComments = input.PickingComments,
             RepComments = string.IsNullOrWhiteSpace(input.RepComments) ? null : input.RepComments.Trim(),
             HasPos = input.HasPos,
+            AprilPayment = input.AprilPayment ?? false,
             SalesRepId = input.SalesRepId is > 0 ? input.SalesRepId : null,
             VehicleReg = input.VehicleReg,
             TrailerNo = input.TrailerNo,
@@ -1533,11 +1537,13 @@ public class DispatchController : ControllerBase
         order.AddressId = input.AddressId;
         order.AddressFull = await BuildAddressFull(input.AddressId, ct);
         order.HaulierId = input.HaulierId;
-        order.DeliveryDate = input.DeliveryDate;
+        order.DeliveryIsWeek = DeliveryWeek.Flag(input.DeliveryIsWeek, input.DeliveryDate, order.DeliveryDate, order.DeliveryIsWeek);
+        order.DeliveryDate = DeliveryWeek.Date(input.DeliveryDate, order.DeliveryIsWeek);
         order.PoNumber = input.PoNumber;
         order.Comments = input.Comments;
         order.PickingComments = input.PickingComments;
         order.HasPos = input.HasPos;
+        if (input.AprilPayment is { } april) order.AprilPayment = april;
         // The rep of an order approved from sales is fixed; anything else takes the dropdown.
         if (!await IsFromSales(id, ct))
             order.SalesRepId = input.SalesRepId is > 0 ? input.SalesRepId : null;
@@ -1926,24 +1932,86 @@ public class DispatchController : ControllerBase
         return Ok(new { id = rec.Id });
     }
 
+    // GET /api/dispatch/pending/{id}/previous-weigh-out — for a pending load that was weighed
+    // out before and then Un-completed: the weight and date/time it had, so the Weigh Out
+    // dialog can offer to put them back. 204 when the load has no earlier weigh-out.
+    //
+    // Read from the audit trail, which is the only place they survive: Un-complete clears both
+    // columns, and the trail records that clear with the old values ("44,460 kg",
+    // "23/11/2026 15:52" — the minute is all it keeps).
+    [HttpGet("pending/{id:int}/previous-weigh-out")]
+    public async Task<ActionResult> PreviousWeighOut(int id, CancellationToken ct = default)
+    {
+        var rec = await _db.Set<WeighbridgeRecord>().AsNoTracking()
+            .FirstOrDefaultAsync(r => r.Id == id && r.DateDeleted == null, ct);
+        if (rec == null) return NotFound();
+        if (rec.DateWeightOut != null) return NoContent(); // weighed out now: nothing to put back
+
+        var cleared = await _db.AuditTrail.AsNoTracking()
+            .Where(a => a.EntityName == AuditedEntities.WeighbridgeRecordName && a.EntityId == id
+                && (a.FieldName == nameof(WeighbridgeRecord.DateWeightOut) || a.FieldName == nameof(WeighbridgeRecord.WeightOut))
+                && a.OldValue != null && a.OldValue != "" && (a.NewValue == null || a.NewValue == ""))
+            .OrderByDescending(a => a.Id)
+            .Take(20)
+            .ToListAsync(ct);
+        var dateRow = cleared.FirstOrDefault(a => a.FieldName == nameof(WeighbridgeRecord.DateWeightOut));
+        if (dateRow == null) return NoContent();
+        // The weight cleared by the same save (one save stamps one DateChanged on all its rows).
+        var weightRow = cleared.FirstOrDefault(a =>
+            a.FieldName == nameof(WeighbridgeRecord.WeightOut) && a.DateChanged == dateRow.DateChanged);
+
+        if (!DateTime.TryParseExact(dateRow.OldValue, ["dd/MM/yyyy HH:mm", "dd/MM/yyyy"],
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var when))
+            return NoContent();
+        var digits = new string((weightRow?.OldValue ?? "").Where(char.IsDigit).ToArray());
+        if (!int.TryParse(digits, out var weight) || weight <= 0) return NoContent();
+
+        return Ok(new
+        {
+            weightOut = weight,
+            dateWeightOut = when,
+            uncompletedAt = dateRow.DateChanged,
+            uncompletedBy = dateRow.UserName,
+        });
+    }
+
     // POST /api/dispatch/pending/{id}/weigh-out — record outbound weight, dispatch the
     // linked orders and write stock history (Pending → Complete).
+    //
+    // DateWeightOut is normally absent and the weigh-out is stamped now. The office can send
+    // one for a load that was Un-completed: the weigh-out it had before, or a time typed in.
+    // The orders are then dispatched at that time too, as a weigh-out always does.
     [HttpPost("pending/{id:int}/weigh-out")]
     public async Task<ActionResult> WeighOut(int id, [FromBody] WeightInput input, CancellationToken ct = default)
     {
         var rec = await _db.Set<WeighbridgeRecord>().FirstOrDefaultAsync(r => r.Id == id, ct);
         if (rec == null) return NotFound();
 
+        var now = DateTime.Now;
+        if (input.DateWeightOut is { } given)
+        {
+            if (given > now.AddMinutes(1))
+                return BadRequest(new { message = "The weigh-out date/time cannot be in the future." });
+            if (rec.DateWeightIn is { } weighedIn && given < weighedIn.AddMinutes(-1))
+                return BadRequest(new { message = $"The weigh-out cannot be before the weigh-in ({weighedIn:dd/MM/yyyy HH:mm})." });
+            // A given time is to the minute. The seconds are filled from the clock so two loads
+            // put back to the same minute still get different dispatch stamps: Un-complete finds
+            // the pallets a dispatch took by that stamp.
+            if (given.Second == 0 && given.Millisecond == 0)
+                given = given.AddSeconds(now.Second).AddMilliseconds(now.Millisecond);
+            if (given < now) now = given;
+        }
+
         rec.WeightOut = input.Weight;
-        rec.DateWeightOut = DateTime.Now;
-        if (rec.DateWeightIn == null) rec.DateWeightIn = DateTime.Now; // safety: never complete without an in-weight
+        rec.DateWeightOut = now;
+        if (rec.DateWeightIn == null) rec.DateWeightIn = now; // safety: never complete without an in-weight
 
         // Only orders not yet dispatched: one that already is keeps its dispatch, since
         // depleting it a second time would write off pallets twice. (Un-complete undispatches
         // the load's orders, so a re-weigh-out normally dispatches them all again.)
         var orders = await _db.Set<DispatchOrderEntity>()
             .Where(o => o.WeighbridgeRecordId == id && o.DateDispatched == null).ToListAsync(ct);
-        var now = DateTime.Now;
         foreach (var order in orders)
         {
             order.DateDispatched = now;
@@ -2194,6 +2262,8 @@ public class LoadOrderInput
 public class WeightInput
 {
     public int Weight { get; set; }
+    // Weigh-out only, and only from the office: the date/time to record instead of now.
+    public DateTime? DateWeightOut { get; set; }
     // Optional: set the trailer number along with the weight (used by the dev Book in helper).
     public string? TrailerNo { get; set; }
 }
@@ -2318,12 +2388,38 @@ public class CommercialInvoiceItemDto
     public decimal Nett { get; set; }
 }
 
+// A delivery asked for as "week commencing" rather than a day (DeliveryIsWeek on DispatchOrder
+// and SalesOrder): the date kept is the Monday of that week.
+public static class DeliveryWeek
+{
+    // The flag to save. A client that sends none (the mobile app, which only knows ASAP or a
+    // day) keeps a week order a week order as long as it leaves the date alone; a date it
+    // changes is a day.
+    public static bool Flag(bool? sent, DateTime? date, DateTime? oldDate, bool oldFlag) =>
+        date != null && (sent ?? (oldFlag && date.Value.Date == oldDate?.Date));
+
+    // The date to save: a week is held as its Monday.
+    public static DateTime? Date(DateTime? date, bool isWeek) =>
+        date is { } d && isWeek ? d.Date.AddDays(-(((int)d.DayOfWeek + 6) % 7)) : date;
+
+    // "Wed 8 Oct" / "w/c 5 Oct" / "ASAP", for the histories.
+    public static string Short(DateTime? date, bool isWeek) =>
+        date == null ? "ASAP" : isWeek ? "w/c " + date.Value.ToString("d MMM") : date.Value.ToString("ddd d MMM");
+
+    // "22 Sep 2026" / "Week commencing 21 Sep 2026" / "ASAP", for the emails.
+    public static string Long(DateTime? date, bool isWeek) =>
+        date == null ? "ASAP" : (isWeek ? "Week commencing " : "") + date.Value.ToString("d MMM yyyy");
+}
+
 public class OrderInput
 {
     public int CustomerId { get; set; }
     public int AddressId { get; set; } // 0 = customer has no addresses
     public int HaulierId { get; set; }
     public DateTime? DeliveryDate { get; set; } // null = ASAP
+    // "Week commencing": DeliveryDate is the week wanted (stored as its Monday), not a day.
+    // null = a client that does not know about it (the mobile app): see DeliveryWeek.Flag.
+    public bool? DeliveryIsWeek { get; set; }
     public string? PoNumber { get; set; }
     public string? Comments { get; set; } // delivery-note comments
     public string? PickingComments { get; set; }
@@ -2331,6 +2427,9 @@ public class OrderInput
     // one from sales); an edit of an open order leaves it as it is.
     public string? RepComments { get; set; }
     public bool HasPos { get; set; } // a POS board goes with the order (not a product line)
+    // Preseason order paid in April. Not sent (an older client) = false on a new order, the
+    // rep's tick when approving one from sales, and unchanged on an edit.
+    public bool? AprilPayment { get; set; }
     public int? SalesRepId { get; set; } // null = no rep; ignored for an order approved from sales
     public string? VehicleReg { get; set; }
     public string? TrailerNo { get; set; }

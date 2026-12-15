@@ -121,6 +121,7 @@ class _OrderScreenState extends ConsumerState<OrderScreen> {
   Widget build(BuildContext context) {
     final detail = ref.watch(_detail);
     final products = ref.watch(productsProvider).valueOrNull ?? const {};
+    final zoneNames = ref.watch(costingZoneNamesProvider).valueOrNull ?? const <int, String>{};
     final o = detail.valueOrNull?.order;
     final canEdit = o != null && o.status.isDraft && !o.fromOffice && !widget.overview;
 
@@ -166,7 +167,7 @@ class _OrderScreenState extends ConsumerState<OrderScreen> {
               error: (e, _) => ErrorRetry(message: apiMessage(e), onRetry: () => ref.invalidate(_detail)),
               data: (d) => RefreshIndicator(
                 onRefresh: () => ref.refresh(_detail.future),
-                child: _Body(detail: d, products: products),
+                child: _Body(detail: d, products: products, zoneNames: zoneNames),
               ),
             ),
           ),
@@ -228,7 +229,10 @@ class _OrderScreenState extends ConsumerState<OrderScreen> {
 class _Body extends StatelessWidget {
   final SalesOrderDetail detail;
   final Map<int, Product> products;
-  const _Body({required this.detail, required this.products});
+
+  /// Price file id → name, for a line priced from another file than the customer's.
+  final Map<int, String> zoneNames;
+  const _Body({required this.detail, required this.products, this.zoneNames = const {}});
 
   @override
   Widget build(BuildContext context) {
@@ -282,6 +286,8 @@ class _Body extends StatelessWidget {
               _Row(icon: Icons.event_outlined, label: 'Delivery', value: dayLabel(o.deliveryDate)),
               _Row(icon: Icons.place_outlined, label: 'Deliver to', value: address.isEmpty ? '—' : address),
               if (o.poNumber?.isNotEmpty ?? false) _Row(icon: Icons.tag, label: 'PO number', value: o.poNumber!),
+              if (o.aprilPayment)
+                const _Row(icon: Icons.event_outlined, label: 'April Payment', value: 'Yes, preseason order'),
               if (o.comments?.isNotEmpty ?? false) _Row(icon: Icons.notes, label: 'Comments', value: o.comments!),
               if (o.pickingComments?.isNotEmpty ?? false)
                 _Row(icon: Icons.inventory_2_outlined, label: 'Picking comments', value: o.pickingComments!),
@@ -322,6 +328,11 @@ class _Body extends StatelessWidget {
                               '${products[i.productId]?.sizeUpp ?? 'pallets'} · ${i.price != null ? gbp(i.price!) : 'no price'}',
                               style: const TextStyle(fontSize: 12, color: _muted),
                             ),
+                            if (i.costingZoneId != null)
+                              Text(
+                                zoneNames[i.costingZoneId] ?? 'Another price file',
+                                style: const TextStyle(fontSize: 11, color: Color(0xFF1D4ED8)),
+                              ),
                           ],
                         ),
                       ),

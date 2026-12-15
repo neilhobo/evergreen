@@ -29,6 +29,10 @@ public class DispatchOrderPickedEntity
     // so the order's totals stay close to true instead of reading 0 for that pallet. See
     // Migrations/AddDispatchOrderPickedWeightEstimated.sql.
     public bool IsWeightEstimated { get; set; }
+    // The dbo.StockLocation the picking tablet was working at; dispatch takes the stock off
+    // that yard first (StockDepletion). Null on picks from before locations — see
+    // Migrations/AddPickingLocation.sql.
+    public int? LocationId { get; set; }
 
     public class Config : IEntityTypeConfiguration<DispatchOrderPickedEntity>
     {

@@ -82,6 +82,11 @@
   height: 14px;
 }
 
+/* The envelope as the Emailed column's header: the header text's colour, not the sent green. */
+.dsp-emailed.dsp-emailed-head {
+  color: inherit;
+}
+
 /* third column is itself two rows (Pending over Completed) */
 .dsp-col-split {
   display: flex;
@@ -139,6 +144,40 @@
   min-width: 80px;
   width: auto;
 }
+/* The settings cog at the right of a grid's search row (components/GridSettings), and its
+   Configure Grid dialog: a column of ticks under a small heading. */
+.grid-settings-btn {
+  flex: none;
+}
+
+.grid-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.grid-settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  font: 600 11px/1.4 var(--ui-font);
+  color: #475569;
+}
+
+.grid-settings-note {
+  margin: 8px 0 0;
+  font: 400 10.5px/1.4 var(--ui-font);
+  color: #64748b;
+}
+
+/* A narrow tick/tag column (Open Orders' Assigned): 3px of side padding against the usual 8. */
+.data-table th.col-tight,
+.data-table td.col-tight {
+  padding-left: 3px;
+  padding-right: 3px;
+}
+
 .dsp-pending-filter {
   display: inline-flex;
   align-items: center;
@@ -1231,6 +1270,22 @@ select.cl-delivery-order {
   width: auto;
 }
 
+/* The three ticks (ASAP, Week commencing, Date) share the first line; when it is not ASAP the
+   week or day picker takes the whole of the second. */
+.od-delivery {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.od-delivery .ld-check {
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.od-delivery .od-delivery-when {
+  flex: 1 0 100%;
+}
+
 /* The order's labels are short (the longest is Delivery Note), so its controls sit closer to
    them than the page's 104px label column would put them. */
 .od-side .ld-row {
@@ -1471,4 +1526,77 @@ select.cl-delivery-order {
   line-height: 1.4;
   resize: vertical;
   font-weight: 400;
+}
+
+/* ── Weigh Out of an Un-completed load (WeighModal) ──
+   What the load weighed out at before, then the two ways to weigh it out again. */
+.wo-loading {
+  padding: 18px 0;
+  color: #64748b;
+  font: 500 13px var(--ui-font);
+}
+
+.wo-notice {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid #f0d58a;
+  border-left: 4px solid #d99a06;
+  border-radius: 6px;
+  background: #fff9e8;
+  color: #5b4504;
+  font: 400 13px/1.5 var(--ui-font);
+}
+
+.wo-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border: 1px solid #d8dee8;
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.wo-option.selected {
+  border-color: var(--primary);
+  background: #f3f8fe;
+}
+
+.wo-option input {
+  margin-top: 3px;
+  accent-color: var(--primary);
+}
+
+.wo-option-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wo-option-title {
+  font: 600 13px var(--ui-font);
+  color: var(--text-heading);
+}
+
+.wo-option-detail {
+  font: 400 12px var(--ui-font);
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+}
+
+.wo-manual {
+  margin-top: 12px;
+}
+
+/* April Payment (a preseason order paid in April) beside the customer in Orders (from sales). */
+.dsp-sales-april {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #b45309;
+  font-size: 9.5px;
+  font-weight: 600;
 }

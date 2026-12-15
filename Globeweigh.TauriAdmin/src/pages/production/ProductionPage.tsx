@@ -12,17 +12,13 @@ import cc from "../../styles/ContentCard.module.css";
 import PageHeader from "../../widgets/PageHeader";
 import PageTabs, { PageTab } from "../../widgets/PageTabs";
 
-import { FEATURE } from "../../api/features";
-import { useFeature } from "../../features";
-
 type ProdTab = "pallets" | "summary" | "planning";
 
 const TABS: PageTab<ProdTab>[] = [
   { key: "pallets", label: "Production" },
   { key: "summary", label: "Production Summary" },
+  { key: "planning", label: "Production Planning" },
 ];
-// Staged (Super Admin > Staging): shown only while Production Planning is switched on.
-const PLANNING_TAB: PageTab<ProdTab> = { key: "planning", label: "Production Planning" };
 
 // How often the live feed polls for newly-created pallets, and how long an arrived
 // row stays highlighted as "new".
@@ -32,13 +28,9 @@ const FLASH_MS = 6000;
 // Production pallet list — mirrors the WPF ProductionPalletListView, plus a live feed
 // that streams pallets in as the line scans them (newest first).
 export default function ProductionPage(_props: { user: AdminUserDto }) {
-  const [tabState, setTab] = useState<ProdTab>("pallets");
+  const [tab, setTab] = useState<ProdTab>("pallets");
   // What the Production Planning tab puts in the header meta slot ("N open orders").
   const [planningMeta, setPlanningMeta] = useState<string | undefined>();
-  const planningOn = useFeature(FEATURE.productionPlanning);
-  const tabs = planningOn ? [...TABS, PLANNING_TAB] : TABS;
-  // Switched off while its tab is open: fall back to the pallet list rather than a missing tab.
-  const tab = tabState === "planning" && !planningOn ? "pallets" : tabState;
   const [rows, setRows] = useState<CodicoPallet[]>([]);
   const [selected, setSelected] = useState<CodicoPallet | null>(null);
   const [from, setFrom] = useState(todayInput(-7));
@@ -193,7 +185,7 @@ export default function ProductionPage(_props: { user: AdminUserDto }) {
           title="Production"
           meta={tab === "pallets" ? `${filtered.length} pallets` : tab === "planning" ? planningMeta : undefined}
         />
-        <PageTabs tabs={tabs} active={tab} onChange={setTab} />
+        <PageTabs tabs={TABS} active={tab} onChange={setTab} />
         <div className={cc.body}>
       {tab === "planning" ? (
         <ProductionPlanningPanel onMeta={setPlanningMeta} />

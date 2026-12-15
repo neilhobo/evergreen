@@ -332,18 +332,23 @@ public class SalesOrdersController : ControllerBase
         // The rep's note goes with the order. TauriAdmin's order dialog does not send it back,
         // so nothing sent means "as the rep wrote it", not "cleared".
         input.RepComments = Clean(input.RepComments) ?? order.RepComments;
+        input.AprilPayment ??= order.AprilPayment; // likewise the rep's April Payment tick
+        // Likewise a week commencing the rep asked for, approved from a client that does not send it.
+        input.DeliveryIsWeek = DeliveryWeek.Flag(input.DeliveryIsWeek, input.DeliveryDate, order.DeliveryDate, order.DeliveryIsWeek);
         var dispatch = await DispatchController.InsertOrder(_db, input, this.GetUserId(), ct);
 
         var asSent = new SalesOrderInput
         {
             CustomerId = input.CustomerId,
             AddressId = input.AddressId,
-            DeliveryDate = input.DeliveryDate,
+            DeliveryDate = dispatch.DeliveryDate,
+            DeliveryIsWeek = dispatch.DeliveryIsWeek,
             PoNumber = input.PoNumber,
             Comments = input.Comments,
             PickingComments = input.PickingComments,
             RepComments = input.RepComments,
             HasPos = input.HasPos,
+            AprilPayment = input.AprilPayment ?? false,
             Items = input.Items,
         };
         var oldItems = await _db.Set<SalesOrderItemEntity>().Where(i => i.SalesOrderId == id).ToListAsync(ct);
@@ -500,12 +505,14 @@ public class SalesOrdersController : ControllerBase
     {
         order.CustomerId = input.CustomerId;
         order.AddressId = input.AddressId;
-        order.DeliveryDate = input.DeliveryDate;
+        order.DeliveryIsWeek = DeliveryWeek.Flag(input.DeliveryIsWeek, input.DeliveryDate, order.DeliveryDate, order.DeliveryIsWeek);
+        order.DeliveryDate = DeliveryWeek.Date(input.DeliveryDate, order.DeliveryIsWeek);
         order.PoNumber = Clean(input.PoNumber);
         order.Comments = Clean(input.Comments);
         order.PickingComments = Clean(input.PickingComments);
         order.RepComments = Clean(input.RepComments);
         order.HasPos = input.HasPos;
+        order.AprilPayment = input.AprilPayment ?? order.AprilPayment;
     }
 
     private static string? Clean(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
@@ -581,14 +588,18 @@ public class SalesOrdersController : ControllerBase
                 .ToDictionaryAsync(a => a.Id, a => a.AddressName ?? a.Address1, ct);
             changes.Add($"Address: {names.GetValueOrDefault(order.AddressId) ?? "none"} → {names.GetValueOrDefault(input.AddressId) ?? "none"}");
         }
-        if (order.DeliveryDate?.Date != input.DeliveryDate?.Date)
-            changes.Add($"Delivery: {Day(order.DeliveryDate)} → {Day(input.DeliveryDate)}");
+        var isWeek = DeliveryWeek.Flag(input.DeliveryIsWeek, input.DeliveryDate, order.DeliveryDate, order.DeliveryIsWeek);
+        var delivery = DeliveryWeek.Date(input.DeliveryDate, isWeek);
+        if (order.DeliveryDate?.Date != delivery?.Date || order.DeliveryIsWeek != isWeek)
+            changes.Add($"Delivery: {DeliveryWeek.Short(order.DeliveryDate, order.DeliveryIsWeek)} → {DeliveryWeek.Short(delivery, isWeek)}");
         Text("PO", order.PoNumber, input.PoNumber);
         Text("Delivery note comments", order.Comments, input.Comments);
         Text("Picking comments", order.PickingComments, input.PickingComments);
         Text("Rep comments", order.RepComments, input.RepComments);
         if (order.HasPos != input.HasPos)
             changes.Add(input.HasPos ? "Added a POS board" : "Removed the POS board");
+        if (input.AprilPayment is { } april && order.AprilPayment != april)
+            changes.Add(april ? "Ticked April Payment" : "Unticked April Payment");
 
         var products = await ProductNames(oldItems.Select(i => i.ProductId).Concat(newItems.Select(i => i.ProductId)), ct);
         string Name(int productId) => products.GetValueOrDefault(productId) ?? $"#{productId}";
@@ -623,7 +634,6 @@ public class SalesOrdersController : ControllerBase
         }
         static string Quote(string? s) =>
             s == null ? "none" : "\"" + (s.Length > 60 ? s[..57].Replace("\n", " ") + "…" : s.Replace("\n", " ")) + "\"";
-        static string Day(DateTime? d) => d == null ? "ASAP" : d.Value.ToString("ddd d MMM");
         static string Qty(decimal? q) => q == null ? "no quantity" : q == 1 ? "1 pallet" : $"{q.Value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)} pallets";
         static string Money(decimal? p) => p == null ? "no price" : p.Value.ToString("0.00");
     }
@@ -730,11 +740,13 @@ public class SalesOrdersController : ControllerBase
                 AddressText = a == null ? null : string.Join("\n", new[] { a.AddressName, a.Address1, a.Address2, a.Address3, a.Address4, a.Address5 }
                     .Where(l => !string.IsNullOrWhiteSpace(l)).Select(l => l!.Trim())),
                 DeliveryDate = o.DeliveryDate,
+                DeliveryIsWeek = o.DeliveryIsWeek,
                 PoNumber = o.PoNumber,
                 Comments = o.Comments,
                 PickingComments = o.PickingComments,
                 RepComments = o.RepComments,
                 HasPos = o.HasPos,
+                AprilPayment = o.AprilPayment,
                 OfficeNote = o.OfficeNote,
                 DateCreated = o.DateCreated,
                 DateSent = o.DateSent,
@@ -816,11 +828,13 @@ public class SalesOrdersController : ControllerBase
                 AddressText = a == null ? null : string.Join("\n", new[] { a.AddressName, a.Address1, a.Address2, a.Address3, a.Address4, a.Address5 }
                     .Where(l => !string.IsNullOrWhiteSpace(l)).Select(l => l!.Trim())),
                 DeliveryDate = d.DeliveryDate,
+                DeliveryIsWeek = d.DeliveryIsWeek,
                 PoNumber = d.PoNumber,
                 Comments = d.Comments,
                 PickingComments = d.PickingComments,
                 RepComments = d.RepComments,
                 HasPos = d.HasPos,
+                AprilPayment = d.AprilPayment,
                 DateCreated = d.DateCreated ?? DateTime.MinValue,
                 DateApproved = d.DateCreated,
                 OrderNo = d.OrderNo,
@@ -858,11 +872,14 @@ public class SalesOrderInput
     public int CustomerId { get; set; }
     public int AddressId { get; set; } // 0 = the customer has no addresses
     public DateTime? DeliveryDate { get; set; } // null = ASAP
+    public bool? DeliveryIsWeek { get; set; } // week commencing; null = not sent (see DeliveryWeek.Flag)
     public string? PoNumber { get; set; }
     public string? Comments { get; set; }
     public string? PickingComments { get; set; }
     public string? RepComments { get; set; } // the rep's note to the office
     public bool HasPos { get; set; }
+    // Preseason order, paid in April. Not sent (an app from before the tick existed) = as it is.
+    public bool? AprilPayment { get; set; }
     public int? CopiedFromId { get; set; } // "Copy as new order": noted in the new draft's history
     public List<OrderItemInput> Items { get; set; } = new();
 }
@@ -883,11 +900,13 @@ public class SalesOrderRow
     public int AddressId { get; set; }
     public string? AddressText { get; set; }
     public DateTime? DeliveryDate { get; set; }
+    public bool DeliveryIsWeek { get; set; }
     public string? PoNumber { get; set; }
     public string? Comments { get; set; }
     public string? PickingComments { get; set; }
     public string? RepComments { get; set; }
     public bool HasPos { get; set; }
+    public bool AprilPayment { get; set; }
     public string? OfficeNote { get; set; }
     public DateTime DateCreated { get; set; }
     public DateTime? DateSent { get; set; }

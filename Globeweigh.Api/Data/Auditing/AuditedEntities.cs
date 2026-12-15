@@ -176,9 +176,11 @@ public static class AuditedEntities
                 [nameof(DispatchOrderEntity.PickingComments)] = "Picking Comments",
                 [nameof(DispatchOrderEntity.RepComments)] = "Rep Comments",
                 [nameof(DispatchOrderEntity.HasPos)] = "POS Board",
+                [nameof(DispatchOrderEntity.AprilPayment)] = "April Payment",
                 [nameof(DispatchOrderEntity.OnHold)] = "On Hold",
                 [nameof(DispatchOrderEntity.SalesRepId)] = "Sales Rep",
                 [nameof(DispatchOrderEntity.DeliveryDate)] = "Delivery Date",
+                [nameof(DispatchOrderEntity.DeliveryIsWeek)] = "Delivery Is Week Commencing",
                 [nameof(DispatchOrderEntity.WeighbridgeRecordId)] = "Load",
                 [nameof(DispatchOrderEntity.SortOrder)] = "Delivery Order",
                 [nameof(DispatchOrderEntity.DatePickingComplete)] = "Picking Complete",
@@ -291,7 +293,123 @@ public static class AuditedEntities
                 [RecordField] = "Record",
             },
         },
+        // ---- Product costing (Products > Costing) ----
+        //
+        // Four tables, ONE trail: the costing sheet is read as a whole ("who changed what on the
+        // costing"), so everything files under record 1 and the scope says which product,
+        // material or rate the row is about.
+        [typeof(CostMaterial)] = new AuditedEntity
+        {
+            EntityName = ProductCosting,
+            FileUnder = _ => ProductCostingSheet,
+            Ignore = new HashSet<string> { nameof(CostMaterial.Id), nameof(CostMaterial.SortOrder) },
+            Scope = (_, e) => e.Property(nameof(CostMaterial.Name)).CurrentValue as string,
+            Reads = new Dictionary<string, Func<GbEvergreenContext, object?, string?>>
+            {
+                [nameof(CostMaterial.Price)] = (_, v) => Number(v),
+                [nameof(CostMaterial.PackKg)] = (_, v) => Number(v),
+            },
+            Labels = new Dictionary<string, string>
+            {
+                [nameof(CostMaterial.Price)] = "Price",
+                [nameof(CostMaterial.PackKg)] = "Pack Size (kg)",
+                [nameof(CostMaterial.UnitLabel)] = "Priced",
+                [nameof(CostMaterial.DateDeleted)] = "Deleted",
+            },
+        },
+        [typeof(CostRates)] = new AuditedEntity
+        {
+            EntityName = ProductCosting,
+            FileUnder = _ => ProductCostingSheet,
+            Ignore = new HashSet<string> { nameof(CostRates.Id) },
+            Scope = (_, _) => "Rates",
+            Reads = new Dictionary<string, Func<GbEvergreenContext, object?, string?>>
+            {
+                [nameof(CostRates.PalletCost)] = (_, v) => Number(v),
+                [nameof(CostRates.HoodingCost)] = (_, v) => Number(v),
+                [nameof(CostRates.LabourRate)] = (_, v) => Number(v),
+                [nameof(CostRates.EuroRate)] = (_, v) => Number(v),
+            },
+            Labels = new Dictionary<string, string>
+            {
+                [nameof(CostRates.PalletCost)] = "Pallet (£ per pallet)",
+                [nameof(CostRates.HoodingCost)] = "Hooding (£)",
+                [nameof(CostRates.LabourHours)] = "Labour Hours Per Load",
+                [nameof(CostRates.LabourOperators)] = "Labour Operators",
+                [nameof(CostRates.LabourRate)] = "Labour (£ per hour)",
+                [nameof(CostRates.CbmPerPallet)] = "Raw Material CBM Per Pallet",
+                [nameof(CostRates.EuroRate)] = "Euro Rate (£ per €1)",
+            },
+        },
+        // A product's costing being set up or removed is a row too: it is the sheet that changed.
+        [typeof(ProductCost)] = new AuditedEntity
+        {
+            EntityName = ProductCosting,
+            FileUnder = _ => ProductCostingSheet,
+            Ignore = new HashSet<string> { nameof(ProductCost.Id), nameof(ProductCost.ProductId) },
+            Scope = (db, e) => ProductWithSize(db, e.Property(nameof(ProductCost.ProductId)).CurrentValue),
+            Reads = new Dictionary<string, Func<GbEvergreenContext, object?, string?>>
+            {
+                [nameof(ProductCost.BagCost)] = (_, v) => Number(v),
+                [nameof(ProductCost.BaseMaterialId)] = CostMaterialName,
+            },
+            AuditAddedAndRemoved = true,
+            Describe = (_, _) => "Costing",
+            Labels = new Dictionary<string, string>
+            {
+                [nameof(ProductCost.BaseMaterialId)] = "Raw Material",
+                [nameof(ProductCost.BagsPerPallet)] = "Bags Per Pallet",
+                [nameof(ProductCost.PalletsPerLoad)] = "Pallets Per Load",
+                [nameof(ProductCost.BagCost)] = "Bag Cost",
+                ["Line"] = "Product Costing",
+            },
+        },
+        [typeof(ProductCostMaterial)] = new AuditedEntity
+        {
+            EntityName = ProductCosting,
+            FileUnder = _ => ProductCostingSheet,
+            Ignore = new HashSet<string>
+            {
+                nameof(ProductCostMaterial.Id),
+                nameof(ProductCostMaterial.ProductId),
+                nameof(ProductCostMaterial.MaterialId),
+            },
+            Scope = (db, e) =>
+                $"{ProductWithSize(db, e.Property(nameof(ProductCostMaterial.ProductId)).CurrentValue)} · "
+                + CostMaterialName(db, e.Property(nameof(ProductCostMaterial.MaterialId)).CurrentValue),
+            Labels = new Dictionary<string, string>
+            {
+                [nameof(ProductCostMaterial.KgPerCube)] = "Kg Per Cube",
+            },
+        },
     };
+
+    /// <summary>The name the product costing sheet's trail is filed under, and the one record id
+    /// all of it files under: the sheet is one thing, read as a whole.</summary>
+    public const string ProductCosting = "ProductCosting";
+    public const int ProductCostingSheet = 1;
+
+    // A cost keeps the precision it was typed with (a bag at 0.22219), which the general decimal
+    // format would round to three places.
+    private static string? Number(object? value) =>
+        value is decimal m ? m.ToString("0.#####", System.Globalization.CultureInfo.InvariantCulture) : null;
+
+    private static string? CostMaterialName(GbEvergreenContext db, object? id) =>
+        Key(id) is { } key and > 0
+            ? db.Set<CostMaterial>().AsNoTracking()
+                  .Where(m => m.Id == key).Select(m => m.Name).FirstOrDefault() ?? $"#{key}"
+            : null;
+
+    // "Multi-Purpose Compost 40L": several products share a description and differ only in size.
+    private static string? ProductWithSize(GbEvergreenContext db, object? id)
+    {
+        if (Key(id) is not { } key || key <= 0) return null;
+        var p = db.Set<Product>().AsNoTracking()
+            .Where(x => x.Id == key).Select(x => new { x.Description, x.Size }).FirstOrDefault();
+        if (p == null) return $"#{key}";
+        var name = (p.Description ?? $"#{key}").Trim();
+        return p.Size is > 0 ? $"{name} {p.Size}L" : name;
+    }
 
     /// <summary>The FieldName an Added / Removed row is written under — there is no one property
     /// that changed, the whole line came or went.</summary>

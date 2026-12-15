@@ -86,6 +86,9 @@ class SalesOrder {
   final String? pickingComments;
   final String? repComments;
   final bool hasPos;
+
+  /// A preseason order paid for in April: a tick for the office, nothing more.
+  final bool aprilPayment;
   final String? officeNote;
   final DateTime dateCreated;
   final DateTime? dateSent;
@@ -115,6 +118,7 @@ class SalesOrder {
     this.pickingComments,
     this.repComments,
     this.hasPos = false,
+    this.aprilPayment = false,
     this.officeNote,
     required this.dateCreated,
     this.dateSent,
@@ -147,6 +151,7 @@ class SalesOrder {
     pickingComments: j['pickingComments'] as String?,
     repComments: j['repComments'] as String?,
     hasPos: j['hasPos'] as bool? ?? false,
+    aprilPayment: j['aprilPayment'] as bool? ?? false,
     officeNote: j['officeNote'] as String?,
     dateCreated: _date(j['dateCreated']) ?? DateTime.now(),
     dateSent: _date(j['dateSent']),
@@ -196,6 +201,7 @@ class SalesOrderInput {
   final String? pickingComments;
   final String? repComments;
   final bool hasPos;
+  final bool aprilPayment;
   final int? copiedFromId;
   final List<OrderItem> items;
 
@@ -208,6 +214,7 @@ class SalesOrderInput {
     this.pickingComments,
     this.repComments,
     this.hasPos = false,
+    this.aprilPayment = false,
     this.copiedFromId,
     this.items = const [],
   });
@@ -224,6 +231,7 @@ class SalesOrderInput {
     'pickingComments': pickingComments,
     'repComments': repComments,
     'hasPos': hasPos,
+    'aprilPayment': aprilPayment,
     'copiedFromId': ?copiedFromId,
     'items': items.map((i) => i.toJson()).toList(),
   };
@@ -339,6 +347,26 @@ class CostingZone {
   final String? description;
   const CostingZone(this.id, this.description);
   factory CostingZone.fromJson(Map<String, dynamic> j) => CostingZone(j['id'] as int, j['description'] as String?);
+}
+
+/// One price file (costing zone) and what it charges for a product; no price
+/// where the file doesn't list the product. A rep's Change on an order line.
+class ZoneChoice {
+  final int zoneId;
+  final String name;
+  final double? price;
+  const ZoneChoice(this.zoneId, this.name, this.price);
+
+  factory ZoneChoice.fromJson(Map<String, dynamic> j) {
+    final id = j['costingZoneId'] as int;
+    final name = (j['description'] as String?)?.trim() ?? '';
+    final second = (j['secondaryDescription'] as String?)?.trim() ?? '';
+    return ZoneChoice(
+      id,
+      name.isEmpty ? 'Price file #$id' : (second.isEmpty ? name : '$name ($second)'),
+      _num(j['price']),
+    );
+  }
 }
 
 class Product {

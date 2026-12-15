@@ -1,0 +1,231 @@
+/* Lidl tab (Dispatch > Lidl): the office's Lidl tracker as a grid. Built on the ledger kit
+   (styles/LedgerGrid.css, lg-*); what is here is only what the kit does not have: the five
+   section bands the spreadsheet is coloured in, the "gap" buttons, and the cell editors.
+
+   The sections: o = order details, i = invoice, h = haulier, s = delivery slot, l = loading. */
+
+.lidl-missing {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  color: #475569;
+}
+.lidl-missing b {
+  font-weight: 600;
+  color: #334155;
+}
+.lidl-chip {
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 2px 9px;
+  font: 600 11px var(--ui-font);
+  cursor: pointer;
+}
+.lidl-chip.i { background: #fdf1d8; color: #6b4200; }
+.lidl-chip.h { background: #efe9fb; color: #47298a; }
+.lidl-chip.s { background: #e3effd; color: #0b4a8f; }
+.lidl-chip.l { background: #e2f4e8; color: #14532d; }
+.lidl-chip[aria-pressed="true"] {
+  border-color: currentColor;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.lidl-chip:focus-visible {
+  outline: 2px solid #087eef;
+  outline-offset: 1px;
+}
+
+/* ── The grid ── */
+table.lg-grid.lidl-grid thead tr.bands th {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 4px 8px 3px;
+  border-bottom: 0;
+}
+/* The column names sit under the band row, so they stick below it. */
+table.lg-grid.lidl-grid thead tr.cols th {
+  top: 21px;
+}
+table.lg-grid.lidl-grid thead th.o { background: #e8edf4; color: #334155; }
+table.lg-grid.lidl-grid thead th.i { background: #fbe9c6; color: #6b4200; }
+table.lg-grid.lidl-grid thead th.h { background: #e7defa; color: #47298a; }
+table.lg-grid.lidl-grid thead th.s { background: #d6e7fc; color: #0b4a8f; }
+table.lg-grid.lidl-grid thead th.l { background: #d5eedd; color: #14532d; }
+
+/* Body cells carry a faint wash of their section, over the kit's zebra and hover. */
+table.lg-grid.lidl-grid tbody tr td.i { background: #fffaf0; }
+table.lg-grid.lidl-grid tbody tr td.h { background: #faf7fe; }
+table.lg-grid.lidl-grid tbody tr td.s { background: #f5f9fe; }
+table.lg-grid.lidl-grid tbody tr td.l { background: #f4fbf6; }
+table.lg-grid.lidl-grid tbody tr:hover td.i { background: #fdf3df; }
+table.lg-grid.lidl-grid tbody tr:hover td.h { background: #f2ecfc; }
+table.lg-grid.lidl-grid tbody tr:hover td.s { background: #e9f2fd; }
+table.lg-grid.lidl-grid tbody tr:hover td.l { background: #e8f6ec; }
+
+table.lg-grid.lidl-grid td {
+  height: 22px;
+}
+table.lg-grid.lidl-grid td.mono {
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 11.5px;
+}
+table.lg-grid.lidl-grid td.po {
+  font-weight: 600;
+}
+.lidl-mu {
+  color: #64748b;
+}
+.lidl-ok {
+  color: #166534;
+  font-weight: 600;
+}
+
+/* A value that can be clicked to change it: looks like text until hovered. */
+.lidl-val {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.lidl-val:hover {
+  text-decoration: underline;
+}
+.lidl-val:focus-visible,
+.lidl-gap:focus-visible {
+  outline: 2px solid #087eef;
+  outline-offset: 1px;
+}
+
+/* A gap: something this row still needs. Dashed, in amber, whichever section it is in. */
+.lidl-gap {
+  border: 1px dashed #c77700;
+  border-radius: 4px;
+  background: #fff;
+  color: #8a4b00;
+  font: 600 10.5px var(--ui-font);
+  padding: 1px 8px;
+  cursor: pointer;
+}
+.lidl-gap:hover {
+  background: #fff7e6;
+}
+
+/* The in-cell editors (invoice number, haulier). */
+.lidl-cell-in {
+  width: 100%;
+  min-width: 70px;
+  height: 20px;
+  box-sizing: border-box;
+  border: 1px solid #087eef;
+  border-radius: 3px;
+  background: #fff;
+  font: 11.5px var(--ui-font);
+  color: #0f172a;
+  padding: 0 4px;
+}
+select.lidl-cell-in {
+  min-width: 150px;
+  padding: 0 2px;
+}
+
+/* Complete column */
+.lidl-done {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.lidl-done.all { background: #166534; color: #fff; }
+.lidl-done.ready { background: #dcfce7; color: #14532d; }
+.lidl-done.part { background: #e2e8f0; color: #1e293b; }
+.lidl-done.new { background: #fee2e2; color: #7f1d1d; }
+
+.lidl-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  font-size: 11px;
+  color: #475569;
+}
+
+/* ── Dialogs ── */
+.lidl-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 16px;
+}
+.lidl-form .wide {
+  grid-column: span 2;
+}
+.lidl-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font: 500 11.5px var(--ui-font);
+  color: #475569;
+}
+.lidl-hint {
+  font-size: 11.5px;
+  color: #475569;
+  margin: 10px 0 0;
+}
+.lidl-hint.warn {
+  color: #8a4b00;
+}
+.lidl-readout {
+  font: 600 12.5px var(--ui-font);
+  color: #0f172a;
+  padding: 5px 0;
+}
+
+.lidl-setup h4 {
+  margin: 0 0 6px;
+  font: 600 12px var(--ui-font);
+  color: #334155;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.lidl-setup h4:not(:first-child) {
+  margin-top: 18px;
+}
+.lidl-setup table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.lidl-setup th {
+  text-align: left;
+  font-weight: 600;
+  font-size: 11px;
+  color: #475569;
+  padding: 4px 6px;
+  border-bottom: 1px solid #cbd5e1;
+}
+.lidl-setup td {
+  padding: 4px 6px;
+  border-bottom: 1px solid #eef2f6;
+  vertical-align: middle;
+}
+.lidl-setup td .form-input {
+  width: 100%;
+}
+.lidl-setup .depots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.lidl-setup .depots label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}

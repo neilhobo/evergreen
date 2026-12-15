@@ -25,6 +25,11 @@ public class StockTake
     public DateTime? DateCompleted { get; set; }
     public DateTime? DateMadeCurrentStock { get; set; }
     public DateTime? DateDeleted { get; set; }
+    // What making the take current did to the pallet list (Migrations/AddStockTakeReport.sql);
+    // null on takes made current before these were recorded.
+    public int? MarkedOut { get; set; }
+    public int? BroughtBack { get; set; }
+    public int? PalletsCreated { get; set; }
 
     public class Config : IEntityTypeConfiguration<StockTake>
     {
@@ -46,6 +51,11 @@ public class StockTakeItem
     public int ProductId { get; set; }
     public int PalletCount { get; set; }
     public DateTime DateCreated { get; set; }
+    // Pallets the take's location held of this product when the take was made current
+    // (the stock take report's "system before"); null until then, and on older takes.
+    public int? SystemCount { get; set; }
+    // A 0 line added by "Zero all other products": the product was not counted.
+    public bool NotCounted { get; set; }
 
     public class Config : IEntityTypeConfiguration<StockTakeItem>
     {

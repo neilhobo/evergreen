@@ -1339,24 +1339,72 @@ input {
   color: var(--text-label);
 }
 
-/* A labelled group of toolbar buttons (Stock Takes: Pallets | Bags): a small caption, then
-   the group's buttons, boxed with a hairline so each group reads as one unit. */
-.toolbar-group {
+/* Toolbar menu button (components/ToolbarMenu; Stock Takes: + Pallets, + Bags): a blue
+   button that drops a short list of actions, each with a one-line hint. */
+.tbm {
+  position: relative;
+  display: inline-flex;
+}
+.tbm-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 6px 3px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: #f8fafc;
+  padding: 0 12px 0 14px;
 }
-.toolbar-group-label {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: #475569;
-  margin-right: 2px;
+.tbm-caret {
+  font-size: 9px;
+  opacity: 0.9;
+}
+.tbm-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 30;
+  min-width: 230px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
+}
+.tbm-item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  font-family: var(--ui-font);
+}
+.tbm-item:hover,
+.tbm-item:focus-visible {
+  background: #eff6ff;
+  outline: none;
+}
+.tbm-item-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: #0f172a;
+}
+.tbm-item-hint {
+  font-size: 10.5px;
+  color: #64748b;
+}
+
+/* Hairline between toolbar sections, and the red-text variant for a destructive button. */
+.toolbar-sep {
+  width: 1px;
+  height: 18px;
+  background: #cbd5e1;
+  flex: none;
+}
+.toolbar-btn.toolbar-btn-danger {
+  color: #b91c1c;
 }
 
 /* The toolbar's From / To date filters (components/ToolbarDate): the browser's date input at the
@@ -3779,6 +3827,126 @@ body.data-table-resizing * {
 /* Manual stock-correction rows in the Stock History feed. */
 .row-badge-manual { background: #8b7cd8; }
 
+/* Stock take editor: the "Zero all other products" tick box and the 0 rows it adds for
+   products that have stock at the location but were not counted. Amber = stock goes out. */
+.stz-tick {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  background: #fff;
+  font: 600 12px/1 var(--ui-font);
+  color: var(--text-heading);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.stz-tick.on { background: #ffedd5; border-color: #fb923c; color: #7c2d12; }
+.stz-tick input { width: 14px; height: 14px; margin: 0; accent-color: #b45309; }
+.stz-tick-count { font-weight: 400; color: #64748b; }
+.stz-note {
+  flex: none;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: #fff;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #475569;
+}
+.stz-note.on { background: #fff7ed; border-color: #fdba74; color: #7c2d12; }
+.data-table tr.stz-row td { background: #fffaf3; }
+.stz-tag {
+  margin-left: 8px;
+  padding: 1px 5px;
+  border: 1px solid #fdba74;
+  border-radius: 3px;
+  background: #ffedd5;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #9a3412;
+}
+/* Stock take report: the right-hand panel of a made-current take. Short = orange,
+   over = blue (told apart by the sign too), not counted = the stz amber. */
+.str-panel { display: flex; flex-direction: column; }
+.str-panel .data-table { table-layout: auto; }
+/* The head is the column's title strip: the same 40px, 14px-inset strip as the list's toolbar
+   beside it, so the two bottom rules meet. Everything under it sits 6px in, on the grid's edges. */
+.str-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  min-height: 40px;
+  padding: 4px 14px;
+  border-bottom: 1px solid #e5e7eb;
+}
+.str-head-text { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; min-width: 0; margin-right: auto; }
+.str-title { margin: 0; font-size: 13px; font-weight: 600; color: var(--text-heading); white-space: nowrap; }
+.str-meta { font-size: 11px; color: #64748b; }
+.str-loading { padding: 12px 14px; font-size: 12px; }
+.str-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; flex: none; margin: 8px 6px 0; }
+.str-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  min-width: 0;
+}
+.str-tile-label { font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #475569; }
+.str-tile-value { font-size: 22px; font-weight: 600; line-height: 1.2; color: var(--text-heading); font-variant-numeric: tabular-nums; }
+.str-tile-value small { font-size: 12px; font-weight: 600; }
+.str-tile-sub { font-size: 11px; line-height: 1.4; color: #475569; }
+.str-tile-short { background: #fff7ed; border-color: #fdba74; }
+.str-tile-short .str-tile-value,
+.str-tile-short .str-tile-label,
+.str-tile-short .str-tile-sub { color: #9a3412; }
+.str-tile-over { background: #eff6ff; border-color: #93c5fd; }
+.str-tile-over .str-tile-value,
+.str-tile-over .str-tile-label,
+.str-tile-over .str-tile-sub { color: #1d4ed8; }
+.str-split { display: flex; gap: 2px; height: 10px; margin: 6px 0 4px; border-radius: 3px; overflow: hidden; }
+.str-fill-match { background: #94a3b8; }
+.str-fill-short { background: #c2410c; }
+.str-fill-over { background: #1d4ed8; }
+.str-fill-zeroed { background: #fdba74; }
+.str-chips { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; flex: none; margin: 10px 6px 2px; }
+.str-chip {
+  height: 24px;
+  padding: 0 11px;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  background: #fff;
+  font: 600 11px/1 var(--ui-font);
+  color: #374151;
+  cursor: pointer;
+}
+.str-chip span { font-weight: 400; }
+.str-chip.on { border-color: #0f172a; background: #0f172a; color: #fff; }
+.str-chips-note { margin-left: auto; font-size: 11px; color: #64748b; }
+.str-short { color: #9a3412; }
+.str-over { color: #1d4ed8; }
+.str-match { color: #94a3b8; }
+.str-bar { display: grid; grid-template-columns: 1fr 1px 1fr; align-items: center; height: 14px; padding: 0 6px; }
+.str-bar-left { display: flex; justify-content: flex-end; }
+.str-bar-right { display: flex; }
+.str-bar-axis { align-self: stretch; background: #cbd5e1; }
+.str-bar-left > span,
+.str-bar-right > span { display: block; height: 9px; min-width: 2px; border-radius: 2px; }
+.str-foot { flex: none; margin: 2px 6px 8px; font-size: 12px; line-height: 1.45; color: #475569; }
+.str-foot strong { color: var(--text-heading); }
+
+.stz-zero,
+.stz-total,
+.prod-summary-total .stz-total strong { color: #9a3412; }
+
 /* ---------- Legacy page layout inside the card ----------
    The pages' inner panels still use the old .po-* / .toolbar layout classes. Inside the
    content card they wear the template's look: columns parted by hairlines, a toolbar strip
@@ -3987,4 +4155,19 @@ body.data-table-resizing * {
 .side-list li:focus-visible {
   outline: 2px solid #7cc0ff;
   outline-offset: -2px;
+}
+
+/* The "W/C" badge after a week-commencing delivery's date in a grid (components/DeliveryText). */
+.delivery-wc {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: #ffedd5;
+  color: #c2410c;
+  font-size: 0.82em;
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: 0.02em;
+  vertical-align: baseline;
 }

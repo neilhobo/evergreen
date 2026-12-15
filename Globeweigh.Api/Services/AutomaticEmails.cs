@@ -190,7 +190,7 @@ public static class AutomaticEmails
                 new Placeholder("OrderNumbers", "The order number, e.g. \"48120\""),
                 new Placeholder("PoNumber", "The customer's order (PO) number, if one was given"),
                 new Placeholder("Pallets", "How many pallets are ordered, e.g. \"12 pallets\""),
-                new Placeholder("DeliveryDate", "The delivery date, e.g. \"22 Sep 2026\", or \"ASAP\""),
+                new Placeholder("DeliveryDate", "The delivery date, e.g. \"22 Sep 2026\", \"Week commencing 21 Sep 2026\", or \"ASAP\""),
                 new Placeholder("Haulier", "The haulier's name, if one is set on the order"),
                 new Placeholder("Company", LoadEmailComposer.Company),
             },

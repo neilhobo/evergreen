@@ -1,3 +1,4 @@
+import DeliveryText from "../../components/DeliveryText";
 import { useCallback, useEffect, useState } from "react";
 import DataTable, { Column } from "../../components/DataTable";
 import { getProducts, priceUnitsOf, Product } from "../../api/products";
@@ -94,6 +95,7 @@ export default function SalesOrdersSection({ onApproved, reloadKey = 0 }: { onAp
         <>
           {o.customerName}
           {o.hasPos && <span className="dsp-sales-pos">POS</span>}
+          {o.aprilPayment && <span className="dsp-sales-april">April payment</span>}
         </>
       ),
     },
@@ -101,7 +103,7 @@ export default function SalesOrdersSection({ onApproved, reloadKey = 0 }: { onAp
       key: "deliveryDate",
       header: "Delivery",
       fit: true,
-      render: (o) => dayLabel(o.deliveryDate),
+      render: (o) => <DeliveryText text={dayLabel(o.deliveryDate, o.deliveryIsWeek)} />,
       sortValue: (o) => (o.deliveryDate ? new Date(o.deliveryDate) : null),
     },
     { key: "pallets", header: "Pallets", fit: true, align: "right", render: (o) => pallets(o), sortValue: pallets },
@@ -239,7 +241,7 @@ function ReturnSalesOrderModal({ order, onClose }: { order: SalesOrderRow; onClo
     >
       <div className="dsp-sales-return">
         <p>
-          <b>{order.customerName}</b> — {dayLabel(order.deliveryDate)}. The rep can change the order and send
+          <b>{order.customerName}</b> — {dayLabel(order.deliveryDate, order.deliveryIsWeek)}. The rep can change the order and send
           it again.
         </p>
         <label>

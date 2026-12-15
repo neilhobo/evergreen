@@ -60,6 +60,13 @@ final addressesProvider = FutureProvider.autoDispose.family<List<CustomerAddress
   return ref.watch(salesApiProvider).addresses(customerId);
 });
 
+/// Price file (costing zone) id → name, to name the file a line is priced from.
+final costingZoneNamesProvider = FutureProvider<Map<int, String>>((ref) async {
+  ref.watch(signedInUserIdProvider);
+  final zones = await ref.watch(salesApiProvider).costingZones();
+  return {for (final z in zones) z.id: z.description ?? 'Price file #${z.id}'};
+});
+
 /// One line's value: quantity × units the price applies to × price.
 double lineTotal(OrderItem i, Product? p) => (i.quantity ?? 0) * (p?.priceUnits ?? 1) * (i.price ?? 0);
 

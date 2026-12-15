@@ -9,19 +9,9 @@ import { apiGet, apiPut } from "./client";
 
 // The names the server files flags under, so a caller cannot mistype one.
 export const FEATURE = {
-  productionPlanning: "ProductionPlanning",
-  sageLink: "SageLink",
   sageExport: "SageExport",
-  reports: "Reports",
-  annualLeave: "AnnualLeave",
-  // Annual Leave's tabs, each staged on its own under the AnnualLeave switch (which still
-  // decides whether the page is in the menu at all, and what the API lets through).
-  annualLeaveRequests: "AnnualLeave.Requests",
-  annualLeaveCalendar: "AnnualLeave.Calendar",
-  annualLeaveStaff: "AnnualLeave.Staff",
-  annualLeaveOutstanding: "AnnualLeave.Outstanding",
-  annualLeaveHolidays: "AnnualLeave.Holidays",
-  annualLeaveCategories: "AnnualLeave.Categories",
+  productCosting: "ProductCosting",
+  lidlOrders: "LidlOrders",
 } as const;
 
 // Appearance switches, held in the same store: Super Admin > Scale/Relay Styles. Not staged
@@ -58,99 +48,28 @@ export interface StagedFeature {
 // row left behind is simply ignored, and a name nobody has switched yet has no row at all.
 export const STAGED_FEATURES: StagedFeature[] = [
   {
-    name: FEATURE.productionPlanning,
-    title: "Production Planning",
-    description:
-      "Adds a Production Planning tab to Production, beside Production Summary: every product on " +
-      "the open order book totalled against what is in stock, worst cover first, with the orders " +
-      "behind each product and a horizon picker for how far ahead to look.",
-    whenOff: "Production shows its Production and Production Summary tabs only.",
-  },
-  {
-    name: FEATURE.sageLink,
-    title: "Sage Link",
-    description:
-      "Adds a Sage Link page to the menu (in sage green, after Hauliers): the customer ledger as " +
-      "Sage 50 holds it — every account with its balance, tax code and address count, and each " +
-      "account's Sage address book — kept fresh by the Sage sidecar on the server, with a Refresh " +
-      "from Sage button. The first piece of the Sage integration; shown to office admins.",
-    whenOff: "No Sage Link item in the menu. Nothing else changes.",
-  },
-  {
     name: FEATURE.sageExport,
     title: "Export to Sage",
     description:
-      "Adds an Export to Sage button to Dispatch > Completed Orders: pick one or more completed " +
-      "orders (Ctrl/Shift+click), run a pre-test that says what would be posted and what is in the " +
-      "way, then confirm to post them into Sage as sales orders through the Sage sidecar. Which Sage " +
-      "company they land in is decided on the server (Sage:ExportTarget): the TEST company unless " +
-      "that says Live, and the dialog says which before anything is sent.",
-    whenOff: "No Export to Sage button. Completed orders are keyed into Sage by hand, as now.",
+      "Export to Sage button on Dispatch > Completed Orders: pre-test, then post the picked orders " +
+      "to Sage as sales orders (the TEST company unless the server says Live).",
+    whenOff: "No button; orders are keyed into Sage by hand.",
   },
   {
-    name: FEATURE.reports,
-    title: "Reports",
+    name: FEATURE.productCosting,
+    title: "Product Costing",
     description:
-      "Adds a Reports page to the menu (before Admin) with the Allied Merchant Buying Group report: " +
-      "purchase turnover by member for any date range, monthly sales by member, and the product " +
-      "lines by value and by quantity split per member — all from Sage's posted invoices and credit " +
-      "notes, which the Sage sidecar on the server mirrors every few hours and on request. The " +
-      "members and their Sage accounts are edited on the page. Exports to Excel. Shown to office admins.",
-    whenOff: "No Reports item in the menu. The sidecar still keeps the sales mirror fresh.",
+      "Costing tab on Products for office admins: cost to make each bag against every zone price, " +
+      "with profit and margin. Editable and audited.",
+    whenOff: "Super-admin only (lavender tab).",
   },
   {
-    name: FEATURE.annualLeave,
-    title: "Annual Leave",
+    name: FEATURE.lidlOrders,
+    title: "Lidl Orders",
     description:
-      "Adds an Annual Leave page to the menu for office admins: staff and their leave balances " +
-      "(28 days, set company days + floating days, pro-rata for starters), leave requests with " +
-      "approve / decline and the policy checks, a team calendar, and the company days and " +
-      "categories behind it all. Replaces the Annual Leave Request Log spreadsheet.",
-    whenOff: "Only the super-admin sees Annual Leave (in the lavender restricted style); the API refuses everyone else.",
-  },
-  {
-    name: FEATURE.annualLeaveRequests,
-    parent: FEATURE.annualLeave,
-    title: "Requests",
-    description: "Leave requests waiting, approved and declined, with approve / decline and the policy checks.",
-    whenOff: "No Requests tab.",
-  },
-  {
-    name: FEATURE.annualLeaveCalendar,
-    parent: FEATURE.annualLeave,
-    title: "Calendar",
-    description: "The team calendar: who is off, day by day.",
-    whenOff: "No Calendar tab.",
-  },
-  {
-    name: FEATURE.annualLeaveStaff,
-    parent: FEATURE.annualLeave,
-    title: "Staff",
-    description: "Everyone in Annual Leave with their category and balances for the year.",
-    whenOff: "No Staff tab.",
-  },
-  {
-    name: FEATURE.annualLeaveOutstanding,
-    parent: FEATURE.annualLeave,
-    title: "Outstanding",
-    description:
-      "Everyone with floating days still unbooked, most first, with a reminder email to each " +
-      "chosen one (their days and the deadline).",
-    whenOff: "No Outstanding tab.",
-  },
-  {
-    name: FEATURE.annualLeaveHolidays,
-    parent: FEATURE.annualLeave,
-    title: "Company Holidays",
-    description: "The set company days for each category.",
-    whenOff: "No Company Holidays tab.",
-  },
-  {
-    name: FEATURE.annualLeaveCategories,
-    parent: FEATURE.annualLeave,
-    title: "Categories",
-    description: "The leave categories: days a year, set days and floating days.",
-    whenOff: "No Categories tab.",
+      "Lidl tab on Orders / Dispatch: the office's Lidl tracker (PO, invoice, haulier, delivery " +
+      "slot, loading) with each order made as a normal open order.",
+    whenOff: "Super-admin only (lavender tab); the office keeps its spreadsheet.",
   },
 ];
 

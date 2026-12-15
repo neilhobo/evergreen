@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import DataTable, { Column } from "../../components/DataTable";
 import Highlight from "../../components/Highlight";
 import ToolbarDate from "../../components/ToolbarDate";
-import EmailedMark from "../../components/EmailedMark";
+import EmailedMark, { EmailedHeader } from "../../components/EmailedMark";
 import { messageDialog } from "../../components/confirmDialog";
 import { WbCompleted, getDispatchCompleted } from "../../api/dispatch";
 import { fmtDateTime, fmtQty, todayInput } from "../../format";
@@ -60,7 +60,7 @@ export default function CompletedLoadsPage({ onViewLoad }: Props) {
     {
       // The dispatch confirmation (sent from the Completed Loads panel on the Open Orders tab).
       key: "dispatchEmailSentAt",
-      header: "Emailed",
+      header: <EmailedHeader />,
       fit: true,
       align: "center",
       render: (r) => (

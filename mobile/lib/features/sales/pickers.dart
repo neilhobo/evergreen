@@ -138,16 +138,27 @@ Future<CustomerAddress?> pickAddress(BuildContext context, List<CustomerAddress>
   );
 }
 
+/// The customer's own price file (costing zone). Handed to a line's sheet, it
+/// lets a rep price that line from another file, as Change does in TauriAdmin.
+class CustomerZone {
+  final int id;
+  final String? name;
+  const CustomerZone(this.id, this.name);
+}
+
 /// A product and its line (quantity + price), for the order being built.
+/// [changeZone] set = the line may be priced from another price file.
 Future<OrderItem?> pickProduct(
   BuildContext context, {
   required Map<int, double> zonePrices,
   required Map<int, double> customerPrices,
   required Set<int> taken,
+  CustomerZone? changeZone,
 }) => Navigator.of(context).push<OrderItem>(
   MaterialPageRoute(
     fullscreenDialog: true,
-    builder: (_) => _ProductPicker(zonePrices: zonePrices, customerPrices: customerPrices, taken: taken),
+    builder: (_) =>
+        _ProductPicker(zonePrices: zonePrices, customerPrices: customerPrices, taken: taken, changeZone: changeZone),
   ),
 );
 
@@ -155,7 +166,8 @@ class _ProductPicker extends ConsumerStatefulWidget {
   final Map<int, double> zonePrices;
   final Map<int, double> customerPrices;
   final Set<int> taken;
-  const _ProductPicker({required this.zonePrices, required this.customerPrices, required this.taken});
+  final CustomerZone? changeZone;
+  const _ProductPicker({required this.zonePrices, required this.customerPrices, required this.taken, this.changeZone});
 
   @override
   ConsumerState<_ProductPicker> createState() => _ProductPickerState();
@@ -177,6 +189,7 @@ class _ProductPickerState extends ConsumerState<_ProductPicker> {
       item: OrderItem(productId: p.id, quantity: 1, price: widget.zonePrices[p.id]),
       zonePrice: widget.zonePrices[p.id],
       customerPrice: widget.customerPrices[p.id],
+      changeZone: widget.changeZone,
       adding: true,
     );
     if (r?.item != null && mounted) Navigator.of(context).pop(r!.item);
@@ -273,6 +286,7 @@ Future<LineResult?> editLine(
   required OrderItem item,
   double? zonePrice,
   double? customerPrice,
+  CustomerZone? changeZone,
   bool adding = false,
 }) {
   return showModalBottomSheet<LineResult>(
@@ -280,35 +294,74 @@ Future<LineResult?> editLine(
     isScrollControlled: true,
     showDragHandle: true,
     backgroundColor: Colors.white,
-    builder: (_) =>
-        _LineSheet(product: product, item: item, zonePrice: zonePrice, customerPrice: customerPrice, adding: adding),
+    builder: (_) => _LineSheet(
+      product: product,
+      item: item,
+      zonePrice: zonePrice,
+      customerPrice: customerPrice,
+      changeZone: changeZone,
+      adding: adding,
+    ),
   );
 }
 
-class _LineSheet extends StatefulWidget {
+class _LineSheet extends ConsumerStatefulWidget {
   final Product product;
   final OrderItem item;
+
+  /// The product's price in the customer's own price file.
   final double? zonePrice;
   final double? customerPrice;
+  final CustomerZone? changeZone;
   final bool adding;
   const _LineSheet({
     required this.product,
     required this.item,
     this.zonePrice,
     this.customerPrice,
+    this.changeZone,
     required this.adding,
   });
 
   @override
-  State<_LineSheet> createState() => _LineSheetState();
+  ConsumerState<_LineSheet> createState() => _LineSheetState();
 }
 
-class _LineSheetState extends State<_LineSheet> {
+class _LineSheetState extends ConsumerState<_LineSheet> {
   late final _qty = TextEditingController(text: qty(widget.item.quantity ?? 1));
   late final _price = TextEditingController(text: widget.item.price?.toStringAsFixed(2) ?? '');
   String? _error;
 
+  /// The price file this line is priced from when it isn't the customer's; null = the customer's.
+  late int? _zoneId = widget.item.costingZoneId;
+
+  /// Every price file with this product's price in it: loaded where the file
+  /// can be changed, or a line already on another file has to be named.
+  List<ZoneChoice>? _choices;
+  bool _choicesFailed = false;
+
   bool get _whole => widget.product.soldBy != 'CubicMeter';
+
+  ZoneChoice? get _changed => _zoneId == null ? null : _choices?.where((c) => c.zoneId == _zoneId).firstOrNull;
+
+  /// What the price-file chip offers: the changed file's price, else the customer's file's.
+  double? get _filePrice => _zoneId == null ? widget.zonePrice : _changed?.price;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.changeZone != null || _zoneId != null) _loadChoices();
+  }
+
+  Future<void> _loadChoices() async {
+    setState(() => _choicesFailed = false);
+    try {
+      final rows = await ref.read(salesApiProvider).zoneChoices(widget.product.id);
+      if (mounted) setState(() => _choices = rows);
+    } catch (_) {
+      if (mounted) setState(() => _choicesFailed = true);
+    }
+  }
 
   @override
   void dispose() {
@@ -319,17 +372,39 @@ class _LineSheetState extends State<_LineSheet> {
 
   void _usePrice(double p) => setState(() => _price.text = p.toStringAsFixed(2));
 
+  /// Change: price this line from another price file, for this order only.
+  Future<void> _changeZone() async {
+    final own = widget.changeZone;
+    final choices = _choices;
+    if (own == null || choices == null) return;
+    final c = await showModalBottomSheet<ZoneChoice>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: Colors.white,
+      builder: (_) => _ZoneSheet(
+        product: widget.product,
+        choices: choices,
+        customerZoneId: own.id,
+        currentZoneId: _zoneId ?? own.id,
+      ),
+    );
+    if (c == null || c.price == null || !mounted) return;
+    setState(() {
+      _zoneId = c.zoneId == own.id ? null : c.zoneId;
+      _price.text = c.price!.toStringAsFixed(2);
+    });
+  }
+
   void _ok() {
     final q = double.tryParse(_qty.text.trim());
     final p = double.tryParse(_price.text.trim());
     if (q == null || q <= 0) return setState(() => _error = 'Enter a quantity.');
     if (_whole && q != q.roundToDouble()) return setState(() => _error = 'Whole pallets only.');
     if (p == null || p < 0) return setState(() => _error = 'Enter a price.');
-    Navigator.of(context).pop(
-      LineResult.item(
-        OrderItem(productId: widget.product.id, quantity: q, price: p, costingZoneId: widget.item.costingZoneId),
-      ),
-    );
+    Navigator.of(
+      context,
+    ).pop(LineResult.item(OrderItem(productId: widget.product.id, quantity: q, price: p, costingZoneId: _zoneId)));
   }
 
   @override
@@ -371,16 +446,35 @@ class _LineSheetState extends State<_LineSheet> {
                 ),
               ],
             ),
+            if (widget.changeZone != null || _zoneId != null) ...[
+              const SizedBox(height: 12),
+              _ZoneRow(
+                name: _zoneId == null
+                    ? (widget.changeZone?.name ?? "Customer's price file")
+                    : (_changed?.name ?? (_choices == null && !_choicesFailed ? '…' : 'Price file #$_zoneId')),
+                changed: _zoneId != null,
+                // Change waits for the list; a failed load offers it again as a retry.
+                onChange: widget.changeZone == null
+                    ? null
+                    : _choices != null
+                    ? _changeZone
+                    : _choicesFailed
+                    ? _loadChoices
+                    : null,
+                loading: widget.changeZone != null && _choices == null && !_choicesFailed,
+                retry: _choicesFailed,
+              ),
+            ],
             const SizedBox(height: 10),
             Wrap(
               spacing: 8,
               runSpacing: 8,
               children: [
-                if (widget.zonePrice != null)
+                if (_filePrice != null)
                   ChoiceChip(
-                    label: Text('Zone ${gbp(widget.zonePrice!)}'),
-                    selected: current == widget.zonePrice,
-                    onSelected: (_) => _usePrice(widget.zonePrice!),
+                    label: Text('${_zoneId == null ? 'Zone' : 'Price file'} ${gbp(_filePrice!)}'),
+                    selected: current == _filePrice,
+                    onSelected: (_) => _usePrice(_filePrice!),
                   ),
                 if (widget.customerPrice != null)
                   ChoiceChip(
@@ -412,6 +506,145 @@ class _LineSheetState extends State<_LineSheet> {
                   child: SalesButton(label: widget.adding ? 'Add to order' : 'Done', onPressed: _ok),
                 ),
               ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The line sheet's "Price file" row: the file the line is priced from, and Change.
+class _ZoneRow extends StatelessWidget {
+  final String name;
+  final bool changed;
+  final bool loading;
+  final bool retry;
+  final VoidCallback? onChange;
+  const _ZoneRow({required this.name, required this.changed, this.loading = false, this.retry = false, this.onChange});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+      decoration: BoxDecoration(
+        color: changed ? const Color(0xFFEFF6FF) : const Color(0xFFF8FAFC),
+        border: Border.all(color: changed ? const Color(0xFFBFDBFE) : const Color(0xFFE5E9EF)),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  changed ? 'Price file · this line only' : 'Price file',
+                  style: const TextStyle(fontSize: 11, color: Color(0xFF556070)),
+                ),
+                Text(name, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              ],
+            ),
+          ),
+          if (loading)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 14),
+              child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+            )
+          else if (onChange != null)
+            TextButton(onPressed: onChange, child: Text(retry ? 'Retry' : 'Change')),
+        ],
+      ),
+    );
+  }
+}
+
+/// Every price file with the product's price in it, the customer's own first.
+/// One without a price for the product can't be picked.
+class _ZoneSheet extends StatelessWidget {
+  final Product product;
+  final List<ZoneChoice> choices;
+  final int customerZoneId;
+  final int currentZoneId;
+  const _ZoneSheet({
+    required this.product,
+    required this.choices,
+    required this.customerZoneId,
+    required this.currentZoneId,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = [
+      ...choices.where((c) => c.zoneId == customerZoneId),
+      ...choices.where((c) => c.zoneId != customerZoneId),
+    ];
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.75),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Price file · ${product.name}',
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 2),
+                  const Text(
+                    "Prices this line from the file you pick, on this order only. The customer's own file stays as it is.",
+                    style: TextStyle(fontSize: 12, color: Color(0xFF556070)),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1, color: Color(0xFFE5E9EF)),
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: rows.length,
+                separatorBuilder: (_, _) => const Divider(height: 1, color: Color(0xFFE5E9EF)),
+                itemBuilder: (_, i) {
+                  final c = rows[i];
+                  final own = c.zoneId == customerZoneId;
+                  final current = c.zoneId == currentZoneId;
+                  return ListTile(
+                    enabled: c.price != null,
+                    minTileHeight: 52,
+                    // Drawn, not an icon: a patch keeps the release's icon font, which
+                    // has no unchecked radio in it.
+                    leading: Container(
+                      width: 18,
+                      height: 18,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: current ? SalesHeader.navy : const Color(0xFF9AA6B8),
+                          width: current ? 5.5 : 2,
+                        ),
+                      ),
+                    ),
+                    title: Text(c.name, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                    subtitle: own
+                        ? const Text("Customer's price file", style: TextStyle(fontSize: 12, color: Color(0xFF1D4ED8)))
+                        : null,
+                    trailing: Text(
+                      c.price != null ? gbp(c.price!) : 'No price',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: c.price != null ? FontWeight.w600 : FontWeight.w400,
+                        color: c.price != null ? const Color(0xFF0F172A) : const Color(0xFF9AA6B8),
+                      ),
+                    ),
+                    onTap: () => Navigator.of(context).pop(c),
+                  );
+                },
+              ),
             ),
           ],
         ),

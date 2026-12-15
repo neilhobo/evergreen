@@ -2,6 +2,7 @@ using System.Net.NetworkInformation;
 using System.Text.RegularExpressions;
 using Globeweigh.Api.Data;
 using Globeweigh.Api.Data.Entities;
+using Globeweigh.Api.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -79,6 +80,15 @@ public class DeviceManagementController : ControllerBase
         var device = await _db.Set<Device>()
             .FirstOrDefaultAsync(d => d.DeviceName == request.DeviceName);
 
+        // Through the tunnel a check-in must come from a tablet that already holds its key:
+        // a key is only ever handed out on the site network (below).
+        var viaTunnel = GateBarrierRelay.ViaTunnel(Request);
+        if (viaTunnel && (device?.DeviceKey == null || device.DeviceKey != TabletAccess.KeyFrom(Request)))
+        {
+            Response.Headers[TabletAccess.DeniedHeader] = "denied";
+            return Unauthorized(new { message = TabletAccess.NotSetUpMessage });
+        }
+
         if (device is null)
         {
             device = new Device
@@ -111,6 +121,14 @@ public class DeviceManagementController : ControllerBase
             device.DateOfLastRestart = now;
         }
 
+        // Where the tablet says it is working. Null from an app that does not report one, so
+        // an older app never wipes it.
+        if (request.LocationId is > 0) device.LocationId = request.LocationId;
+        // The key that lets this tablet work off site — made the first time it checks in on
+        // the site network, and only ever sent back there.
+        if (!viaTunnel && device.DeviceKey == null && request.ApplicationName == AndroidApp)
+            device.DeviceKey = TabletAccess.NewKey();
+
         await _db.SaveChangesAsync();
 
         // Is there a queued update for this device? (the per-device push queue)
@@ -125,6 +143,8 @@ public class DeviceManagementController : ControllerBase
         var pendingUpdate = false;
         string? pendingVersion = null;
         string? pendingPackage = null;
+        long? pendingSize = null;
+        string? pendingSha256 = null;
 
         if (pending is not null)
         {
@@ -142,6 +162,7 @@ public class DeviceManagementController : ControllerBase
                 pendingUpdate = true;
                 pendingVersion = pending.pj.Version;
                 pendingPackage = pending.pj.PackageFileName;
+                (pendingSize, pendingSha256) = PackageFingerprint(pendingPackage);
             }
         }
 
@@ -155,7 +176,10 @@ public class DeviceManagementController : ControllerBase
             device.DateOfLastPing,
             pendingUpdate,
             pendingVersion,
-            pendingPackage);
+            pendingPackage,
+            viaTunnel ? null : device.DeviceKey,
+            pendingSize,
+            pendingSha256);
     }
 
     // ---- Devices grid ----------------------------------------------------------
@@ -454,6 +478,35 @@ public class DeviceManagementController : ControllerBase
         return rows == 0 ? NotFound() : NoContent();
     }
 
+    // Size + SHA-256 of a release APK, so the tablet can show the download's size and check
+    // the file it fetched is the one that was released. Hashed once per file version (a
+    // tablet with a queued release checks in every minute).
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Size, string Sha256)>
+        Fingerprints = new();
+
+    private (long? Size, string? Sha256) PackageFingerprint(string? fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName)) return (null, null);
+        try
+        {
+            var info = new FileInfo(Path.Combine(_packagesPath, Path.GetFileName(fileName)));
+            if (!info.Exists) return (null, null);
+            var key = $"{info.FullName}|{info.Length}|{info.LastWriteTimeUtc.Ticks}";
+            var print = Fingerprints.GetOrAdd(key, _ =>
+            {
+                using var stream = info.OpenRead();
+                var hash = System.Security.Cryptography.SHA256.HashData(stream);
+                return (info.Length, Convert.ToHexString(hash).ToLowerInvariant());
+            });
+            return (print.Size, print.Sha256);
+        }
+        catch (IOException)
+        {
+            // Mid-upload or locked: the tablet simply skips the check this time.
+            return (null, null);
+        }
+    }
+
     private static string? ParseVersion(string fileName)
     {
         var m = VersionRx.Match(fileName);
@@ -475,7 +528,8 @@ public class DeviceManagementController : ControllerBase
 /// <summary>Body the device sends on startup to register itself. CurrentPatch is the Shorebird
 /// patch the app is running (null: bare release, or an app too old to say).</summary>
 public record RegisterDeviceRequest(
-    string DeviceName, string? ApplicationName, string? CurrentVersion, int? CurrentPatch = null);
+    string DeviceName, string? ApplicationName, string? CurrentVersion, int? CurrentPatch = null,
+    int? LocationId = null);
 
 /// <summary>
 /// A registered device, returned after registration. PendingUpdate true → the app shows
@@ -491,7 +545,12 @@ public record MobileDeviceDto(
     DateTime? DateOfLastPing,
     bool PendingUpdate = false,
     string? PendingVersion = null,
-    string? PendingPackageFileName = null);
+    string? PendingPackageFileName = null,
+    // The tablet's off-site key (Services/TabletAccess.cs); only on a site-network check-in.
+    string? DeviceKey = null,
+    // The queued release's APK: its size, and the SHA-256 the tablet checks its download against.
+    long? PendingPackageSize = null,
+    string? PendingPackageSha256 = null);
 
 /// <summary>A row for the client-facing Devices page — any device on the system.</summary>
 public record SystemDeviceDto(

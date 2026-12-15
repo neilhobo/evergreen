@@ -105,6 +105,29 @@ public class TouchAppController : ControllerBase
         return PhysicalFile(msi.Path, "application/octet-stream", msi.FileName, enableRangeProcessing: true);
     }
 
+    /// <summary>
+    /// A touch screen reporting an error it hit (see TauriTouch crashReport.ts). The screens
+    /// are unattended, so this log line is the only record of why one blanked or restarted.
+    /// Anonymous like the rest of the kiosk surface; everything is length-capped and
+    /// flattened to one line so a caller cannot bloat or forge the log.
+    /// </summary>
+    [HttpPost("client-error")]
+    [RequestSizeLimit(16 * 1024)]
+    public IActionResult ClientError([FromBody] TouchClientErrorInput input)
+    {
+        static string Clean(string? s, int max)
+        {
+            var flat = (s ?? "").Replace("\r", " ").Replace("\n", " | ");
+            return flat.Length <= max ? flat : flat[..max];
+        }
+
+        _log.LogWarning(
+            "Touch client error on {Device} ({Kind}, build {Build}): {Message} :: {Stack}",
+            Clean(input.Device, 64), Clean(input.Kind, 32), Clean(input.Build, 64),
+            Clean(input.Message, 500), Clean(input.Stack, 4000));
+        return NoContent();
+    }
+
     /// <summary>Tauri updater manifest (configured endpoint in tauri.conf.json).</summary>
     [HttpGet("latest.json")]
     public IActionResult LatestJson()
@@ -129,6 +152,15 @@ public class TouchAppController : ControllerBase
             },
         });
     }
+}
+
+public class TouchClientErrorInput
+{
+    public string? Device { get; set; }
+    public string? Kind { get; set; }
+    public string? Message { get; set; }
+    public string? Stack { get; set; }
+    public string? Build { get; set; }
 }
 
 public class TouchAppInfoDto

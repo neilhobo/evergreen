@@ -13,6 +13,8 @@ import '../models/pick_result.dart';
 import '../models/touch_user.dart';
 import '../models/update_info.dart';
 import '../models/weight_reading.dart';
+import '../services/device_key.dart';
+import '../services/pick_location.dart';
 
 /// Thrown for any non-success response or transport error.
 class ApiException implements Exception {
@@ -22,12 +24,43 @@ class ApiException implements Exception {
   String toString() => message;
 }
 
+/// Stamps every call with who this tablet is and where it is picking, and notices the two
+/// things only the transport can: a call that never got through (so the app re-checks which
+/// connection to use — site server or remote), and the server refusing a tablet that has no
+/// device key yet.
+class _TabletClient extends http.BaseClient {
+  final http.Client _inner = http.Client();
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final key = DeviceKey.value;
+    if (key != null) request.headers['X-Device-Key'] = key;
+    final location = PickLocation.current.value;
+    if (location != null) request.headers['X-Location-Id'] = '${location.id}';
+    final http.StreamedResponse res;
+    try {
+      res = await _inner.send(request);
+    } catch (_) {
+      // Wi-Fi dropped, or the tablet has left site: find the connection that works.
+      AppConfig.refresh(force: false);
+      rethrow;
+    }
+    if (res.statusCode == 401 && res.headers['x-tablet-access'] == 'denied') {
+      throw ApiException(
+        'This tablet is not set up for remote use yet. '
+        'Connect it to the site Wi-Fi once, then try again.',
+      );
+    }
+    return res;
+  }
+}
+
 /// Thin client over Globeweigh.Api.
 class ApiClient {
   final http.Client _client;
   static const _timeout = Duration(seconds: 10);
 
-  ApiClient([http.Client? client]) : _client = client ?? http.Client();
+  ApiClient([http.Client? client]) : _client = client ?? _TabletClient();
 
   Uri _uri(String path) => Uri.parse('${AppConfig.apiBaseUrl}$path');
 
@@ -55,6 +88,8 @@ class ApiClient {
     // The Shorebird patch this run is on (null: bare release), so Device Manager can
     // tell which tablets have taken a patch — the version alone never changes.
     int? currentPatch,
+    // Where the tablet is picking, so Device Manager knows (null: not set yet).
+    int? locationId,
   }) async {
     final res = await _client
         .post(
@@ -65,6 +100,7 @@ class ApiClient {
             'applicationName': applicationName,
             'currentVersion': currentVersion,
             'currentPatch': currentPatch,
+            'locationId': locationId,
           }),
         )
         .timeout(_timeout);
@@ -72,6 +108,24 @@ class ApiClient {
       throw ApiException('Device registration failed (HTTP ${res.statusCode})');
     }
     return UpdateInfo.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
+  }
+
+  /// The stock locations a tablet can be picking at, and the Wi-Fi name that means
+  /// "main yard".
+  Future<({String mainYardSsid, List<LocationOption> locations})>
+  getLocations() async {
+    final res = await _client.get(_uri('/api/picking/locations')).timeout(_timeout);
+    if (res.statusCode != 200) {
+      throw ApiException('Could not load locations (HTTP ${res.statusCode})');
+    }
+    final json = jsonDecode(res.body) as Map<String, dynamic>;
+    return (
+      mainYardSsid: json['mainYardSsid'] as String? ?? '',
+      locations: [
+        for (final l in (json['locations'] as List? ?? const []))
+          LocationOption.fromJson(l as Map<String, dynamic>),
+      ],
+    );
   }
 
   /// Loads the Pending Loads list (the dispatch "Pending" weighbridge records).
@@ -219,7 +273,7 @@ class ApiClient {
                 contentType: MediaType('image', 'jpeg'),
               ),
             );
-      final streamed = await request.send().timeout(
+      final streamed = await _client.send(request).timeout(
         const Duration(seconds: 30),
       );
       final res = await http.Response.fromStream(streamed);
@@ -274,7 +328,11 @@ class ApiClient {
     if (res.statusCode == 200) {
       return TouchUser.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
     }
-    String message = 'Invalid passcode';
+    // Only the server's own 401 means a wrong passcode. Anything else (a firewall's block
+    // page, a server error) is a connection problem and must not read as a bad code.
+    String message = res.statusCode == 401
+        ? 'Invalid passcode'
+        : 'Could not sign in (HTTP ${res.statusCode}). Check the connection.';
     try {
       final body = jsonDecode(res.body) as Map<String, dynamic>;
       message = (body['message'] as String?) ?? message;
@@ -463,13 +521,15 @@ class ApiClient {
   }
 
   /// Marks a cubic meter line (raw peat — sold by volume, never scanned) as picked, saving
-  /// the [density] (kg/m³) the picker entered on the order line. The
+  /// the [density] (kg/m³) and the [quantity] (m³ actually loaded — it replaces the order
+  /// line's quantity) the picker entered. The
   /// server records it as the line's one pick; undo it with [deletePick] and its pickedId.
   Future<PickResult> markPicked({
     required int recordId,
     required int orderId,
     required int productId,
     required double density,
+    required double quantity,
     int? userId,
   }) async {
     try {
@@ -482,6 +542,7 @@ class ApiClient {
               'orderId': orderId,
               'productId': productId,
               'density': density,
+              'quantity': quantity,
               'userId': userId,
             }),
           )

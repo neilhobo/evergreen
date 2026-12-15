@@ -12,6 +12,7 @@ public class DispatchOrderRow
     public int CustomerId { get; set; }
     public int HaulierId { get; set; }
     public DateTime? DeliveryDate { get; set; }
+    public bool DeliveryIsWeek { get; set; } // DeliveryDate is a week commencing (its Monday), not a day
     public DateTime? DateCreated { get; set; }
     public DateTime? DateDispatched { get; set; }
     public DateTime? DateDeleted { get; set; }

@@ -25,11 +25,13 @@ export interface SalesOrderRow {
   addressId: number;
   addressText: string | null; // name + lines, newline-joined
   deliveryDate: string | null; // null = ASAP
+  deliveryIsWeek?: boolean; // week commencing: deliveryDate is that week's Monday, not a day
   poNumber: string | null;
   comments: string | null;
   pickingComments: string | null;
   repComments: string | null; // the rep's note to the office
   hasPos: boolean;
+  aprilPayment?: boolean; // preseason order, paid in April (a tick for the office)
   officeNote: string | null; // why the office returned it
   dateCreated: string;
   dateSent: string | null;
@@ -62,11 +64,13 @@ export interface SalesOrderInput {
   customerId: number;
   addressId: number;
   deliveryDate: string | null;
+  deliveryIsWeek?: boolean;
   poNumber: string | null;
   comments: string | null;
   pickingComments: string | null;
   repComments: string | null;
   hasPos: boolean;
+  aprilPayment?: boolean;
   copiedFromId?: number;
   items: OrderItemInput[];
 }
