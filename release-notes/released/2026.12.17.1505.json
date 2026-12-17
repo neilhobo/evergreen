@@ -1,0 +1,11 @@
+{
+  "notes": [
+    {
+      "kind": "Improved",
+      "title": "Sage Link Products: listed by category",
+      "body": "The Evergreen products are now grouped under their category headers, the same as on the Products page.",
+      "area": "Sage Link",
+      "audience": "admins"
+    }
+  ]
+}

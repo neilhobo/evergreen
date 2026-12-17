@@ -1,0 +1,32 @@
+{
+  "notes": [
+    {
+      "kind": "New",
+      "title": "Sage Link: Products tab",
+      "body": "Lists Sage's product list beside Evergreen's products so each product can be linked to its Sage stock code. Select a product, find the Sage product on the right and press Assign. Refresh from Sage re-reads Sage's list.",
+      "area": "Sage Link",
+      "audience": "admins"
+    },
+    {
+      "kind": "New",
+      "title": "Completed Orders shows each order's Sage export",
+      "body": "A Sage column shows a green tick once an order is in Sage, a clock while it is on its way and a red mark if it failed. Selecting an order shows a Sage Export panel above its details with the status, the Sage order number, or the reason it failed.",
+      "area": "Completed Orders",
+      "audience": "admins",
+      "feature": "SageExport"
+    },
+    {
+      "kind": "Improved",
+      "title": "Export to Sage uses the linked Sage product",
+      "body": "An exported order line now posts as the Sage product its Evergreen product is linked to, and the pre-test checks against Sage's own product list.",
+      "area": "Completed Orders",
+      "audience": "admins",
+      "feature": "SageExport"
+    },
+    {
+      "kind": "Internal",
+      "title": "Sage sidecar: stock list sync and a read-back diagnostic",
+      "audience": "hidden"
+    }
+  ]
+}

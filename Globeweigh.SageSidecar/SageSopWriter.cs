@@ -649,6 +649,55 @@ namespace Globeweigh.SageSidecar
 
         // One invoice by number, whatever its date or deleted state, with its lines — for
         // chasing a ledger entry whose invoice the windowed extract did not pick up.
+        // One sales order by ORDER_NUMBER with every header field that an export sets and its
+        // item lines - for reading back what an export actually put into Sage. Walks back from
+        // the newest order (an export under test is always near the end). Read-only.
+        public List<string> ProbeSop(int number)
+        {
+            var o = new List<string>();
+            var sop = (SopRecord)_ws.CreateObject("SopRecord");
+            if (!sop.MoveLast()) { o.Add("(no sales orders in this company)"); return o; }
+            var scanned = 0;
+            do
+            {
+                scanned++;
+                var f = sop.Fields;
+                if ((int)Sdo.TryGetDouble(f, "ORDER_NUMBER") != number) continue;
+                o.Add("SALES ORDER " + number + " (record found after " + scanned + " from the end)");
+                foreach (var name in new[] { "ORDER_DATE", "ACCOUNT_REF", "NAME", "ADDRESS_1", "ADDRESS_2", "ADDRESS_3", "ADDRESS_4", "ADDRESS_5",
+                    "DEL_NAME", "DELIVERY_NAME", "DEL_ADDRESS_1", "DEL_ADDRESS_2", "DEL_ADDRESS_3", "DEL_ADDRESS_4", "DEL_ADDRESS_5",
+                    "CONTACT_NAME", "CUST_TEL_NUMBER", "CUST_ORDER_NUMBER", "NOTES_1", "NOTES_2", "NOTES_3", "TAKEN_BY",
+                    "ANALYSIS_1", "ANALYSIS_2", "ANALYSIS_3", "GLOBAL_TAX_CODE", "GLOBAL_NOM_CODE", "STATUS", "ORDER_TYPE",
+                    "ITEMS_NET", "ITEMS_TAX", "CARR_NET", "CARR_TAX", "NETVALUE_DISCOUNT", "CURRENCY", "DELETED_FLAG" })
+                {
+                    string v;
+                    try { v = Sdo.GetString(f, name); } catch { v = "<no such field>"; }
+                    o.Add("  " + name.PadRight(18) + "= " + v);
+                }
+                var item = sop.Link as SopItem;
+                if (item != null && item.MoveFirst())
+                {
+                    var n = 0;
+                    do
+                    {
+                        var lf = item.Fields;
+                        o.Add("  LINE " + (++n));
+                        foreach (var name in new[] { "STOCK_CODE", "DESCRIPTION", "QTY_ORDER", "UNIT_PRICE", "NET_AMOUNT", "FULL_NET_AMOUNT",
+                            "TAX_AMOUNT", "TAX_CODE", "TAX_RATE", "NOMINAL_CODE", "UNIT_OF_SALE", "COMMENT_1", "COMMENT_2", "EXT_ORDER_REF", "SERVICE_FLAG" })
+                        {
+                            string v;
+                            try { v = Sdo.GetString(lf, name); } catch { v = "<no such field>"; }
+                            o.Add("    " + name.PadRight(16) + "= " + v);
+                        }
+                    } while (item.MoveNext());
+                }
+                else o.Add("  (no lines)");
+                return o;
+            } while (scanned < 2000 && sop.MovePrev());
+            o.Add("sales order " + number + " not found in the newest " + scanned + " orders");
+            return o;
+        }
+
         public List<string> ProbeInvoice(int number)
         {
             var o = new List<string>();
@@ -866,7 +915,9 @@ namespace Globeweigh.SageSidecar
 
             var stock = (StockRecord)_ws.CreateObject("StockRecord");
             var post = (SopPost)_ws.CreateObject("SopPost");
-            var hdr = post.Header;
+            // object, not var: with embedded interop types a COM `object` comes back as dynamic,
+            // which would push every Sdo.Set below through the runtime binder.
+            object hdr = post.Header;
 
             // ---- Header: invoice address from the Sage account, delivery address from us ----
             var custName = Sdo.GetString(customer.Fields, "NAME");
@@ -895,7 +946,7 @@ namespace Globeweigh.SageSidecar
                 Sdo.Set(hdr, _cfg.ReferenceField, p.Reference ?? "");
 
             // ---- Lines ----
-            dynamic items = post.Items;
+            object items = post.Items;
             var added = 0;
             var skipped = new List<string>();
             foreach (var line in p.Lines)
@@ -915,7 +966,9 @@ namespace Globeweigh.SageSidecar
 
                 // From Sage 50 2015 on, Update() works the VAT out from NET_AMOUNT and
                 // TAX_CODE itself (TAX_FLAG left at 0), so no TAX_AMOUNT here.
-                var item = (SopItem)items.Add();
+                // Items.Add() by reflection, as Sage's SDOHelper.Add does.
+                var item = (SopItem)items.GetType().InvokeMember(
+                    "Add", System.Reflection.BindingFlags.InvokeMethod, null, items, null);
                 Sdo.Set(item.Fields, "STOCK_CODE", res.Code);
                 Sdo.Set(item.Fields, "DESCRIPTION", res.Description);
                 Sdo.Set(item.Fields, "NOMINAL_CODE", res.Nominal);
@@ -1127,8 +1180,16 @@ namespace Globeweigh.SageSidecar
                 object key = name;
                 return fields.Item(ref key);
             }
-            dynamic d = fieldsLike;
-            return (Field)d.Item(name);
+            // Not a Fields collection itself: a record that HAS one (SopPost.Header is typed
+            // object, and is this). Reached the way Sage's own C# helper does it
+            // (SDOHelper.Write in the SDK help): the Fields property by reflection over
+            // IDispatch, then Item(ref name). A dynamic .Item(name) on the header itself
+            // fails - "'System.__ComObject' does not contain a definition for 'Item'" - which
+            // is what the first real post (2026-12-17) died on.
+            var inner = (Fields)fieldsLike.GetType().InvokeMember(
+                "Fields", System.Reflection.BindingFlags.GetProperty, null, fieldsLike, null);
+            object innerKey = name;
+            return inner.Item(ref innerKey);
         }
 
         public static void Set(object f, string name, string value)

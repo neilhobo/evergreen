@@ -1,0 +1,25 @@
+{
+  "notes": [
+    {
+      "kind": "New",
+      "title": "Sage Link Products: hide what you don't need",
+      "body": "Hide a product, or a whole category from its green header, to keep the list tidy. Tick Show hidden to see them again and restore them.",
+      "area": "Sage Link",
+      "audience": "admins"
+    },
+    {
+      "kind": "New",
+      "title": "Sage Link Products: choose the category order",
+      "body": "The settings cog beside Reload sets the order the categories are listed in.",
+      "area": "Sage Link",
+      "audience": "admins"
+    },
+    {
+      "kind": "Improved",
+      "title": "Sage Link Products: Orders column",
+      "body": "Each product shows how many Evergreen orders it is on.",
+      "area": "Sage Link",
+      "audience": "admins"
+    }
+  ]
+}

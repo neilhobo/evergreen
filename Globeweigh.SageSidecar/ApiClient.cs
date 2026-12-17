@@ -94,6 +94,13 @@ namespace Globeweigh.SageSidecar
                 return Read<SalesSnapshotResult>(resp);
         }
 
+        // The stock (product) list for the product mapping: small next to the customers.
+        public StockSnapshotResult PutStock(StockSnapshot snapshot)
+        {
+            using (var resp = Send(HttpMethod.Put, "api/sage/sidecar/stock", snapshot, TimeSpan.FromMinutes(3)))
+                return Read<StockSnapshotResult>(resp);
+        }
+
         public void SyncFailed(string entity, string error)
         {
             using (Send(HttpMethod.Post, "api/sage/sidecar/sync/" + entity + "/failed", new { error, machine = Environment.MachineName })) { }
@@ -227,6 +234,20 @@ namespace Globeweigh.SageSidecar
     {
         public int Customers { get; set; }
         public int Addresses { get; set; }
+    }
+
+    // What PUT /api/sage/sidecar/stock takes. Field names match the API's SageStockMirror.Snapshot.
+    public class StockSnapshot
+    {
+        public string Machine { get; set; }
+        public string Company { get; set; }
+        public int ReadMs { get; set; }
+        public List<SageSopWriter.StockRow> Stock { get; set; }
+    }
+
+    public class StockSnapshotResult
+    {
+        public int Stock { get; set; }
     }
 
     public class SalesSnapshotResult

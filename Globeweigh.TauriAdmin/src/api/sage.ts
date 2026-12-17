@@ -1,4 +1,4 @@
-import { apiDownload, apiGet, apiPost } from "./client";
+import { apiDownload, apiGet, apiPost, apiPut } from "./client";
 
 // Mirrors Globeweigh.Api Controllers/SageCustomersController.cs (camelCase JSON).
 
@@ -66,6 +66,73 @@ export const getSageSync = () => apiGet<SageSyncState[]>("/sage/sync");
 export const requestSageCustomerRefresh = () => apiPost<SageSyncState>("/sage/sync/customers/refresh", {});
 // Withdraws it: a pending request is dropped, a pull in progress stops within seconds.
 export const cancelSageCustomerRefresh = () => apiPost<SageSyncState>("/sage/sync/customers/cancel", {});
+
+// ---- Products: the Sage stock list and the Evergreen -> Sage mapping (SageStockController.cs) ----
+
+// One Sage product record, as mirrored.
+export interface SageStockRow {
+  stockCode: string;
+  description: string | null;
+  nominalCode: string | null;
+  taxCode: number;
+  salesPrice: number;
+  unitOfSale: string | null;
+  category: string | null;
+  inactive: boolean;
+  /** How many Evergreen products are mapped to it. */
+  mappedProducts: number;
+}
+
+// One Evergreen product and the Sage product it posts as.
+export interface SageMappedProduct {
+  id: number;
+  skuCode: string | null;
+  description: string | null;
+  /** Litres, and bags per pallet: what the closest-match search compares with Sage's text. */
+  size?: number | null;
+  upp?: number | null;
+  categoryName?: string | null;
+  /** How many Evergreen orders (not deleted) this product is on. */
+  orders?: number;
+  categoryId?: number;
+  /** Hidden from the mapping list: this product itself, or its whole category. */
+  hidden?: boolean;
+  categoryHidden?: boolean;
+  sageStockCode: string | null;
+  sageDescription: string | null;
+  /** Missing = mapped to a code Sage no longer has; Inactive = Sage has it marked inactive. */
+  status: "Mapped" | "Unmapped" | "Missing" | "Inactive";
+  suggestedCode: string | null;
+  suggestedDescription: string | null;
+  suggestedWhy: string | null;
+}
+
+// A category on the mapping grid, in display order.
+export interface SageMappingCategory {
+  id: number;
+  name: string | null;
+  hidden: boolean;
+  products: number;
+}
+
+export interface SageProductMapping {
+  sync: SageSyncState;
+  products: SageMappedProduct[];
+  stock: SageStockRow[];
+  categories?: SageMappingCategory[];
+}
+
+export const getSageProductMapping = () => apiGet<SageProductMapping>("/sage/product-mapping");
+// A null code clears the mapping. All or nothing: an unknown code rejects the whole call.
+export const setSageProductMapping = (items: { productId: number; sageStockCode: string | null }[]) =>
+  apiPut<{ changed: number }>("/sage/product-mapping", { items });
+// Hide products / whole categories from the mapping list (hidden: false restores them).
+export const setSageMappingHidden = (input: { productIds?: number[]; categoryIds?: number[]; hidden: boolean }) =>
+  apiPut<{ changed: number }>("/sage/product-mapping/hidden", input);
+// The order the categories are listed in on the mapping grid, first to last.
+export const setSageMappingCategoryOrder = (categoryIds: number[]) =>
+  apiPut<{ saved: boolean }>("/sage/product-mapping/category-order", { categoryIds });
+export const requestSageStockRefresh = () => apiPost<SageSyncState>("/sage/sync/stock/refresh", {});
 
 // ---- Comparison: Sage as the source of truth (Services/SageComparison.cs) ----
 
@@ -229,7 +296,12 @@ export interface SageExportJob {
   sageOrderNo: number | null;
   target: SageExportTarget;
   createdUtc: string;
+  startedUtc?: string | null;
   completedUtc: string | null;
+  /** The sidecar machine that picked the job up. */
+  claimedBy?: string | null;
+  /** Who pressed Export to Sage; empty for an automatic export. */
+  requestedBy?: string | null;
 }
 
 export interface SageExportResult {

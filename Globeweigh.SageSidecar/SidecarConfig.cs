@@ -74,6 +74,8 @@ namespace Globeweigh.SageSidecar
         public TimeSpan ErrorBackoff { get; set; }
         // Re-read the Sage customer ledger for the API's mirror this often; 0 = only on request.
         public int CustomerSyncMinutes { get; set; }
+        // Sage's product list changes a few times a year: once a day, and on request. 0 = on request only.
+        public int StockSyncMinutes { get; set; }
         // Re-read the sales audit trail + invoice lines (the Reports pages) this often; 0 = on request.
         public int SalesSyncMinutes { get; set; }
         // How far back the sales mirror reaches: from 1 January, this many years ago (1 = last
@@ -132,6 +134,7 @@ namespace Globeweigh.SageSidecar
             c.Poll = TimeSpan.FromSeconds(Math.Max(2, ReadInt("PollSeconds", 10)));
             c.ErrorBackoff = TimeSpan.FromSeconds(Math.Max(5, ReadInt("ErrorBackoffSeconds", 30)));
             c.CustomerSyncMinutes = Math.Max(0, ReadInt("CustomerSyncMinutes", 60));
+            c.StockSyncMinutes = Math.Max(0, ReadInt("StockSyncMinutes", 1440));
             c.SalesSyncMinutes = Math.Max(0, ReadInt("SalesSyncMinutes", 180));
             c.SalesHistoryYears = Math.Max(0, ReadInt("SalesHistoryYears", 1));
             c.SalesScanStopRun = Math.Max(0, ReadInt("SalesScanStopRun", 3000));
@@ -181,6 +184,7 @@ namespace Globeweigh.SageSidecar
                 + " / N" + DefaultNominalCode + " / T" + DefaultTaxCode);
             sb.AppendLine("  poll       : every " + Poll.TotalSeconds + "s, back off " + ErrorBackoff.TotalSeconds + "s, scan depth " + DuplicateScanDepth);
             sb.AppendLine("  customers  : mirror to the API " + (CustomerSyncMinutes > 0 ? "every " + CustomerSyncMinutes + " min and on request" : "on request only"));
+            sb.AppendLine("  products   : mirror to the API " + (StockSyncMinutes > 0 ? "every " + StockSyncMinutes + " min and on request" : "on request only"));
             sb.Append("  sales      : mirror from " + SalesHistoryFrom.ToString("yyyy-MM-dd") + " to the API "
                 + (SalesSyncMinutes > 0 ? "every " + SalesSyncMinutes + " min and on request" : "on request only")
                 + (SalesScanStopRun > 0 ? ", audit trail stops after " + SalesScanStopRun + " older entries" : ", full audit-trail scans"));

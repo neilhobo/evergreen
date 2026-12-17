@@ -19,11 +19,13 @@ import cc from "../../styles/ContentCard.module.css";
 import PageHeader from "../../widgets/PageHeader";
 import PageTabs from "../../widgets/PageTabs";
 import ComparisonPanel from "./ComparisonPanel";
+import ProductMappingPanel from "./ProductMappingPanel";
 import "./SageLink.css";
 
 const TABS = [
   { key: "customers", label: "Customers" },
   { key: "comparison", label: "Comparison" },
+  { key: "products", label: "Products" },
 ] as const;
 type Tab = (typeof TABS)[number]["key"];
 
@@ -47,6 +49,7 @@ export default function SageLinkPage(_props: { user: AdminUserDto }) {
         <div className={cc.body}>
           {tab === "customers" && <CustomersPanel onSync={setSync} />}
           {tab === "comparison" && <ComparisonPanel onSync={setSync} />}
+          {tab === "products" && <ProductMappingPanel onSync={setSync} />}
         </div>
       </div>
     </div>

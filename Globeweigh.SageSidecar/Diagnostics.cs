@@ -203,6 +203,26 @@ namespace Globeweigh.SageSidecar
         }
 
         // Read-only: specific invoices by number, with their lines.
+        // Read-only: sales orders by number, header and lines, as Sage holds them.
+        public static int ProbeSops(SidecarConfig cfg, string data, string user, string password, string numbers)
+        {
+            Override(cfg, data, user, password);
+            return RunSta(() =>
+            {
+                using (var w = new SageSopWriter(cfg))
+                {
+                    w.Connect();
+                    Console.WriteLine("OK - " + w.Describe());
+                    foreach (var n in (numbers ?? "").Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        int no;
+                        if (!int.TryParse(n, out no)) { Console.WriteLine("not a number: " + n); continue; }
+                        foreach (var line in w.ProbeSop(no)) Console.WriteLine(line);
+                    }
+                }
+            });
+        }
+
         public static int ProbeInvoices(SidecarConfig cfg, string data, string user, string password, string numbers)
         {
             Override(cfg, data, user, password);

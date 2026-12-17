@@ -581,7 +581,7 @@ input {
 }
 
 .nav-item-sage.active span {
-  color: #eef4ea;
+  color: #fff;
 }
 
 .sidebar-super-admin h2 {
@@ -908,6 +908,28 @@ input {
 
 .toolbar-btn:hover:enabled {
   background: rgba(0, 0, 0, 0.05);
+}
+
+/* Export to Sage: the Sage Link nav item as a button - sage green with the leaf - so it reads
+   as the accounts integration, not one more grid action. */
+.toolbar-btn.btn-sage {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-color: #6f9a5c;
+  background: #6f9a5c;
+  color: #fff;
+}
+.toolbar-btn.btn-sage img {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  /* white leaf: the nav leaf is too close to this fill to show */
+  filter: brightness(0) invert(1);
+}
+.toolbar-btn.btn-sage:hover:enabled {
+  border-color: #7fa96c;
+  background: #7fa96c;
 }
 
 .toolbar-btn:disabled {
@@ -1758,6 +1780,82 @@ input[type="datetime-local"].form-input::-webkit-datetime-edit {
    left panel (its section titles and label/value rows, via DetailPanel.module.css) and set in
    from the hairlines by the same 14px as the column header above it. Capped so the items
    grid below keeps its share of the column; a long address or comment scrolls inside. */
+/* Sage Export section at the top of the selected order: the status reads as a small tag in the
+   state's colour; a failure's reason is the one thing in red. */
+/* The Sage Export panel is deliberately not one more section of the order: a sage-green card
+   with the Sage Link leaf on its own head strip, so it reads as the accounts side. */
+.completed-orders .co-sage-panel {
+  flex: none;
+  margin: 10px 14px 0;
+  border: 1px solid #b7c9a8;
+  border-radius: 6px;
+  background: #f3f7ef;
+  overflow: hidden;
+}
+.completed-orders .co-sage-panel-failed {
+  border-color: #fca5a5;
+}
+.completed-orders .co-sage-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 8px 6px 10px;
+  background: #6f9a5c;
+  color: #fff;
+  font: 600 11px/1 var(--ui-font);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.completed-orders .co-sage-panel-head img {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  filter: brightness(0) invert(1);
+}
+.completed-orders .co-sage-panel-head .co-sage-status {
+  margin-left: auto;
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 10px;
+}
+.completed-orders .co-sage-panel-body {
+  padding: 8px 10px 9px;
+}
+
+.completed-orders .co-sage-status {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 3px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.completed-orders .co-sage-status-none {
+  background: #ffffff;
+  color: #64748b;
+}
+.completed-orders .co-sage-status-done {
+  background: #dcfce7;
+  color: #15803d;
+}
+.completed-orders .co-sage-status-pending {
+  background: #fef3c7;
+  color: #b45309;
+}
+.completed-orders .co-sage-status-failed {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+.completed-orders .co-sage-hint {
+  color: #64748b;
+  white-space: normal;
+}
+.completed-orders .co-sage-error {
+  color: #b91c1c;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .completed-orders .co-detail {
   flex: none;
   display: flex;
@@ -3921,6 +4019,44 @@ body.data-table-resizing * {
   font-weight: 600;
   color: #64748b;
   white-space: nowrap;
+}
+
+/* Completed Orders: the Sage column. A green tick once the order is in Sage, a clock
+   while the export is on its way, a red mark when it failed. */
+/* Never taller than a line of grid text (14px), so the icons cannot grow the row. */
+.completed-orders .co-sage-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 14px;
+  line-height: 0;
+  vertical-align: middle;
+}
+.completed-orders .co-sage-tick {
+  display: block;
+  width: 14px;
+  height: 14px;
+  color: #16a34a;
+}
+.completed-orders .co-sage-clock {
+  display: block;
+  width: 14px;
+  height: 14px;
+  color: #b45309;
+}
+.completed-orders .co-sage-failed {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fee2e2;
+  color: #b91c1c;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  vertical-align: middle;
+  cursor: help;
 }
 
 /* Left-hand section rail (Admin, Super Admin) — ported from the ClonakiltyFoods TauriAdmin:

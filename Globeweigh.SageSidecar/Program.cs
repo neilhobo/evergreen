@@ -48,6 +48,8 @@ namespace Globeweigh.SageSidecar
                 return Diagnostics.SalesSnapshot(cfg, Arg(args, "--data"), Arg(args, "--user"), Arg(args, "--password"),
                     from, ArgInt(args, "--stop-run", cfg.SalesScanStopRun), Arg(args, "--out"), Has(args, "--push"));
             }
+            if (Has(args, "--probe-sop"))
+                return Diagnostics.ProbeSops(cfg, Arg(args, "--data"), Arg(args, "--user"), Arg(args, "--password"), Arg(args, "--probe-sop"));
             if (Has(args, "--probe-invoice"))
                 return Diagnostics.ProbeInvoices(cfg, Arg(args, "--data"), Arg(args, "--user"), Arg(args, "--password"), Arg(args, "--probe-invoice"));
             if (Has(args, "--probe-ledger"))
@@ -135,6 +137,7 @@ namespace Globeweigh.SageSidecar
             Console.WriteLine("  --sales-snapshot [--out <json>] [--push] [--from yyyy-MM-dd] [--stop-run N]");
             Console.WriteLine("                             the sales mirror (audit trail SI/SC + invoice lines from");
             Console.WriteLine("                             SalesHistoryYears) to a file and/or to the API now (read-only)");
+            Console.WriteLine("  --probe-sop N[,N]          one sales order by number: header fields and lines (read-only)");
             Console.WriteLine("  --probe-invoice N[,N]      one invoice by number with its lines (or the order behind it)");
             Console.WriteLine("  --probe-ledger <ref>       an account's audit trail, newest invoices and orders");
             Console.WriteLine("  --report-sales --out <json> [--from yyyy-MM-dd] [--to yyyy-MM-dd]");

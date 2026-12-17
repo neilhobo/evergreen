@@ -64,7 +64,7 @@ public static class SageExport
     public class SalesOrderLine
     {
         public int ProductId { get; set; }
-        public string? StockCode { get; set; }           // Product.SkuCode → Sage STOCK_CODE
+        public string? StockCode { get; set; }           // Product.SageStockCode (the mapping) → Sage STOCK_CODE
         public string? Gtin { get; set; }
         public string? Description { get; set; }
         public int? Size { get; set; }
@@ -173,7 +173,8 @@ public static class SageExport
             lines.Add(new SalesOrderLine
             {
                 ProductId = r.ProductId,
-                StockCode = product?.SkuCode?.Trim(),
+                // The mapped Sage product, never the Evergreen SKU: the two code schemes differ.
+                StockCode = string.IsNullOrWhiteSpace(product?.SageStockCode) ? null : product!.SageStockCode!.Trim(),
                 Gtin = r.Gtin ?? product?.Gtin,
                 Description = r.ProductDescription ?? product?.Description,
                 Size = r.Size,

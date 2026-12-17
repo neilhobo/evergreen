@@ -29,6 +29,8 @@ public class SageSyncState
     public const string Customers = "Customers";
     // The audit trail + invoice lines behind Reports (SageSalesTransaction / SageInvoice).
     public const string Sales = "Sales";
+    // Sage's stock (product) list, for the product mapping (SageStock).
+    public const string Stock = "Stock";
 
     public class Config : IEntityTypeConfiguration<SageSyncState>
     {

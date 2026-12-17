@@ -1535,6 +1535,8 @@ select.cl-delivery-order {
   flex: 1;
   min-height: 0;
   margin: 6px 6px 6px;
+  /* never show a horizontal scrollbar — the flexible Customer column truncates instead */
+  overflow-x: hidden;
 }
 
 /* How many are waiting: the awaiting-approval amber of My Orders. */

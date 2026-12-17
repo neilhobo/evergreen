@@ -114,12 +114,11 @@ public static class SageExportPretest
             .GroupBy(c => c.AccountRef.ToUpperInvariant())
             .ToDictionary(g => g.Key, g => g.First());
 
-        // Sage's stock list is not mirrored; the codes its invoices carry are. A SKU that no
-        // Sage invoice has ever used is, to a good approximation, not a Sage product.
-        var stockCodes = (await db.Set<SageInvoiceLine>().AsNoTracking()
-                .Where(l => l.StockCode != null && l.StockCode != "")
-                .Select(l => l.StockCode!)
-                .Distinct()
+        // The mirrored Sage stock list (Sage Link > Products). A line's stock code is the
+        // product's mapped Sage code; no mapping, or a code Sage no longer has, is not a Sage product.
+        var stockCodes = (await db.Set<SageStock>().AsNoTracking()
+                .Where(s => !s.Inactive)
+                .Select(s => s.StockCode)
                 .ToListAsync(ct))
             .Select(c => c.Trim().ToUpperInvariant())
             .ToHashSet();
@@ -184,7 +183,7 @@ public static class SageExportPretest
                         .ToList();
                     if (nonStock.Count > 0)
                         issues.Add(new Issue(Warn, Count(nonStock.Count, "line") + " of " + shipped.Count
-                            + " will post as a special item (S1) rather than a Sage product, because the SKU is not a Sage stock code: "
+                            + " will post as a special item (S1) rather than a Sage product, because the product is not mapped to a Sage stock code (Sage Link > Products): "
                             + Names(nonStock) + "."));
                 }
             }

@@ -1,0 +1,18 @@
+{
+  "notes": [
+    {
+      "kind": "Improved",
+      "title": "Sage Link Products: closest matches",
+      "body": "Selecting a product that is not yet linked now shows the Sage products most like it, compared by name, size and bags per pallet, each with an Assign button. The Sage list is also wider.",
+      "area": "Sage Link",
+      "audience": "admins"
+    },
+    {
+      "kind": "Improved",
+      "title": "Sage Link Products: refresh only when needed",
+      "body": "Sage's product list is now read once a day. Refresh from Sage asks first, and is only needed when a product just added in Sage is missing from the list.",
+      "area": "Sage Link",
+      "audience": "admins"
+    }
+  ]
+}

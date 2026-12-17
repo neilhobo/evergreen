@@ -20,6 +20,7 @@ import { AdminUserDto } from "../../types";
 import DeliveryNoteModal from "./DeliveryNoteModal";
 import DispatchOrderEditModal from "../dispatch/DispatchOrderEditModal";
 import SageExportModal from "../sage-link/SageExportModal";
+import { SageExportJob, getSageExportProgress } from "../../api/sage";
 import { useFeature } from "../../features";
 import { FEATURE } from "../../api/features";
 
@@ -85,10 +86,53 @@ export default function CompletedOrdersPage({ user, onViewOrder, mine = false }:
   const actionIds =
     checked.size > 0 ? rows.filter((r) => checked.has(r.id)).map((r) => r.id) : selected ? [selected.id] : [];
 
+  // Each listed order's newest Sage export job, for the Sage column: the icon shows once the
+  // order is in Sage. Only fetched while Export to Sage is switched on; a failure just leaves
+  // the column empty (it is an indicator, not worth a dialog).
+  const [sageJobs, setSageJobs] = useState<Record<number, SageExportJob>>({});
+  const showSage = sageExportOn && !mine;
+  async function loadSageJobs(ids: number[]) {
+    if (!showSage) return;
+    try {
+      const found: Record<number, SageExportJob> = {};
+      // In slices: a long date range can list more orders than one query should carry.
+      for (let i = 0; i < ids.length; i += 500)
+        for (const j of await getSageExportProgress(ids.slice(i, i + 500))) found[j.dispatchOrderId] = j;
+      setSageJobs(found);
+    } catch {
+      setSageJobs({});
+    }
+  }
+  // The staging switch arrives after the first load of the grid.
+  useEffect(() => {
+    if (showSage) void loadSageJobs(rows.map((r) => r.id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showSage]);
+
+  // The selected order's export, for the Sage Export section. While it is still on its way the
+  // section follows it by itself, so the office sees it land (or fail) without pressing Refresh.
+  const selectedJob = selected ? sageJobs[selected.id] : undefined;
+  const selectedJobPending = selectedJob?.status === "Queued" || selectedJob?.status === "Exporting";
+  const selectedId = selected?.id;
+  useEffect(() => {
+    if (!showSage || !selectedJobPending || selectedId == null) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const [j] = await getSageExportProgress([selectedId]);
+        if (j) setSageJobs((prev) => ({ ...prev, [j.dispatchOrderId]: j }));
+      } catch {
+        /* the next tick tries again */
+      }
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [showSage, selectedJobPending, selectedId]);
+
   async function refresh() {
     setLoading(true);
     try {
-      setRows(await getCompletedOrders(from, to, mine));
+      const loaded = await getCompletedOrders(from, to, mine);
+      setRows(loaded);
+      void loadSageJobs(loaded.map((r) => r.id));
       setSelected(null);
       setItems([]);
       setDetail(null);
@@ -178,6 +222,48 @@ export default function CompletedOrdersPage({ user, onViewOrder, mine = false }:
     { key: "haulierName", header: "Haulier", render: (r) => <Highlight text={r.haulierName} term={term} /> },
     { key: "vehicleReg", header: "Vehicle", width: 90, render: (r) => r.vehicleReg },
     { key: "pickedQuantity", header: "Picked", width: 80, align: "right", render: (r) => fmtQty(r.pickedQuantity) },
+    // In Sage? A green tick once the order has been exported; a clock while it is on its
+    // way, a red mark when the export failed. Hover says which Sage order and which company.
+    ...(showSage
+      ? [
+          {
+            key: "sage",
+            header: "Sage",
+            width: 56,
+            align: "center",
+            render: (r: DispatchOrder) => {
+              const j = sageJobs[r.id];
+              if (!j) return null;
+              const where = j.target === "Live" ? "Sage" : "the Sage TEST company";
+              if (j.status === "Failed")
+                return (
+                  <span className="co-sage-failed" title={`Export to ${where} failed: ${j.lastError ?? "no reason given"}`}>
+                    !
+                  </span>
+                );
+              const done = j.status === "Done";
+              const title = done
+                ? `In ${where} as sales order ${j.sageOrderNo}${j.completedUtc ? `, exported ${fmtDateTime(j.completedUtc)}` : ""}`
+                : `On its way to ${where} (${j.status.toLowerCase()})`;
+              return (
+                <span className="co-sage-cell" title={title}>
+                  {/* In Sage: a green tick. Still queued or posting: a clock on its own. */}
+                  {done ? (
+                    <svg className="co-sage-tick" viewBox="0 0 16 16" role="img" aria-label="In Sage">
+                      <path d="M3 8.5 L6.5 12 L13 4.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  ) : (
+                    <svg className="co-sage-clock" viewBox="0 0 16 16" role="img" aria-label="On its way to Sage">
+                      <circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" strokeWidth="1.5" />
+                      <path d="M8 4.5 V8 L10.5 9.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  )}
+                </span>
+              );
+            },
+          } as Column<DispatchOrder>,
+        ]
+      : []),
     {
       key: "deliveryNote",
       header: "",
@@ -289,7 +375,7 @@ export default function CompletedOrdersPage({ user, onViewOrder, mine = false }:
               {checked.size > 0 && <span className="toolbar-note">{checked.size} selected</span>}
               {!mine && sageExportOn && (
                 <button
-                  className="toolbar-btn"
+                  className="toolbar-btn btn-sage"
                   disabled={actionIds.length === 0}
                   title={
                     actionIds.length === 0
@@ -298,6 +384,7 @@ export default function CompletedOrdersPage({ user, onViewOrder, mine = false }:
                   }
                   onClick={() => setExportIds(actionIds)}
                 >
+                  <img src="images/sage-96.svg" alt="" />
                   {actionIds.length > 1 ? `Export to Sage (${actionIds.length})` : "Export to Sage"}
                 </button>
               )}
@@ -374,6 +461,7 @@ export default function CompletedOrdersPage({ user, onViewOrder, mine = false }:
           </h3>
           {/* The order's header, laid out as the Order Details page lays out its left panel — the
               same section titles and label/value rows — so the two read alike. */}
+          {selected && showSage && <SageExportSection job={selectedJob} />}
           {selected && (
             <div className="co-detail">
               <section className={styles.section}>
@@ -426,7 +514,13 @@ export default function CompletedOrdersPage({ user, onViewOrder, mine = false }:
         <DeliveryNoteModal orderId={noteOrderId} onClose={() => setNoteOrderId(null)} />
       )}
 
-      {exportIds && <SageExportModal orderIds={exportIds} onClose={() => setExportIds(null)} />}
+      {exportIds && <SageExportModal
+          orderIds={exportIds}
+          onClose={(exported) => {
+            setExportIds(null);
+            if (exported) void loadSageJobs(rows.map((r) => r.id));
+          }}
+        />}
 
       {editing && (
         <DispatchOrderEditModal
@@ -438,5 +532,93 @@ export default function CompletedOrdersPage({ user, onViewOrder, mine = false }:
         />
       )}
     </div>
+  );
+}
+
+/** How long ago a UTC stamp was, in words short enough for a label row. */
+function ago(utc: string): string {
+  const mins = Math.max(0, Math.round((Date.now() - new Date(utc).getTime()) / 60000));
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins} min ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} h ${mins % 60} min ago`;
+  return `${Math.floor(hours / 24)} days ago`;
+}
+
+/** The selected order's Sage export: where it stands, and for one still waiting or one that
+ *  failed, the detail the office needs to know what happens next. */
+function SageExportSection({ job }: { job: SageExportJob | undefined }) {
+  const where = job ? (job.target === "Live" ? "Sage" : "Sage TEST company") : "";
+  const state = !job
+    ? { cls: "none", text: "Not exported" }
+    : job.status === "Done"
+      ? { cls: "done", text: "Exported" }
+      : job.status === "Failed"
+        ? { cls: "failed", text: "Failed" }
+        : job.status === "Exporting"
+          ? { cls: "pending", text: "Exporting now" }
+          : { cls: "pending", text: job.attempts > 0 ? "Waiting to retry" : "Waiting for Sage" };
+  return (
+    <section className={`co-sage-panel co-sage-panel-${state.cls}`}>
+      <h3 className="co-sage-panel-head">
+        <img src="images/sage-96.svg" alt="" />
+        <span>Sage Export</span>
+        <span className={`co-sage-status co-sage-status-${state.cls}`}>{state.text}</span>
+      </h3>
+      <div className={`${styles.section} co-sage-panel-body`}>
+      {!job && (
+        <Field label="" value={<span className="co-sage-hint">This order has not been sent to Sage.</span>} />
+      )}
+      {job && (
+        <>
+          <Field label="Company" value={where} />
+          {job.status === "Done" && (
+            <>
+              <Field label="Sage Order" value={job.sageOrderNo != null ? String(job.sageOrderNo) : ""} />
+              <Field label="Exported" value={job.completedUtc ? fmtDateTime(job.completedUtc) : ""} />
+            </>
+          )}
+          {job.status !== "Done" && (
+            <>
+              <Field label="Requested" value={`${fmtDateTime(job.createdUtc)} (${ago(job.createdUtc)})`} />
+              {job.status === "Exporting" && job.startedUtc && (
+                <Field
+                  label="Started"
+                  value={`${fmtDateTime(job.startedUtc)}${job.claimedBy ? ` on ${job.claimedBy}` : ""}`}
+                />
+              )}
+              {job.status === "Failed" && job.completedUtc && (
+                <Field label="Failed" value={fmtDateTime(job.completedUtc)} />
+              )}
+              <Field label="Attempts" value={String(job.attempts)} />
+            </>
+          )}
+          <Field label="By" value={job.requestedBy || "Automatic"} />
+          {job.status === "Queued" && job.attempts === 0 && (
+            <Field
+              label=""
+              value={
+                <span className="co-sage-hint">
+                  In the queue. Exports wait while the Sage sync is running, so this can take a few minutes.
+                </span>
+              }
+            />
+          )}
+          {job.status !== "Done" && job.lastError && (
+            <Field
+              label={job.status === "Failed" ? "Reason" : "Last error"}
+              value={<span className={`${styles.prose} co-sage-error`}>{job.lastError}</span>}
+            />
+          )}
+          {job.status === "Failed" && (
+            <Field
+              label=""
+              value={<span className="co-sage-hint">Nothing was written to Sage. Use Export to Sage to try again.</span>}
+            />
+          )}
+        </>
+      )}
+      </div>
+    </section>
   );
 }

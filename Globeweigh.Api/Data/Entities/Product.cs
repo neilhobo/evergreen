@@ -23,6 +23,9 @@ public class Product
     public decimal PalletWeight { get; set; } = 25; // kg; read-only in the UI for now — see Migrations/AddProductPalletAndBagWeight.sql
     public decimal? BagWeightGrams { get; set; } // g per empty bag; same migration
     public string SoldBy { get; set; } = ProductSoldBy.Pallet; // see Migrations/AddProductSoldBy.sql
+    // The Sage 50 stock code this product posts as (Admin > Sage Link > Products); null = not
+    // mapped. See Migrations/AddSageStockMirror.sql.
+    public string? SageStockCode { get; set; }
     public int CreatedById { get; set; }
     public DateTime? DateCreated { get; set; }
     public DateTime? DateDeleted { get; set; }

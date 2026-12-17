@@ -25,6 +25,7 @@ namespace Globeweigh.SageSidecar
     {
         private const string CustomersEntity = "Customers";
         private const string SalesEntity = "Sales";
+        private const string StockEntity = "Stock";
         // How often the API is asked whether a customer pull is wanted. Cheap, but there is
         // no point asking on every 10 s poll.
         private static readonly TimeSpan SyncCheckEvery = TimeSpan.FromSeconds(30);
@@ -37,6 +38,7 @@ namespace Globeweigh.SageSidecar
         private readonly string _machine = Environment.MachineName;
         private DateTime _nextSyncCheck = DateTime.MinValue;
         private DateTime _nextSalesCheck = DateTime.MinValue.AddSeconds(15);
+        private DateTime _nextStockCheck = DateTime.MinValue.AddSeconds(8);
         // After a pull cancelled from Admin, the timer leaves that entity alone for one interval —
         // otherwise a cancelled pull that was also due would start straight over again. A new
         // Refresh from Admin still goes ahead.
@@ -76,6 +78,7 @@ namespace Globeweigh.SageSidecar
                 while (!ct.IsCancellationRequested)
                 {
                     MaybeSyncCustomers(ref sage);   // handles its own failures
+                    MaybeSyncStock(ref sage);       // likewise
                     MaybeSyncSales(ref sage);       // likewise
 
                     ClaimedJob job = null;
@@ -337,6 +340,64 @@ namespace Globeweigh.SageSidecar
         {
             try { _api.SyncFailed(CustomersEntity, error); }
             catch (Exception ex) { Log.Error("Customer sync: could not record the failure: " + ex.Message); }
+        }
+
+        // ---- stock mirror ----------------------------------------------------------------
+
+        // Sage's product list, for Admin > Sage Link > Products (the Evergreen -> Sage product
+        // mapping). Same shape as the customer sync but daily (StockSyncMinutes): the product
+        // list rarely changes. A short read, so there is no cancel. An API that has not had the stock migration has no "Stock" row
+        // and the sync simply does not run.
+        private void MaybeSyncStock(ref SageSopWriter sage)
+        {
+            if (DateTime.UtcNow < _nextStockCheck) return;
+            _nextStockCheck = DateTime.UtcNow + SyncCheckEvery;
+
+            SyncState state;
+            try
+            {
+                state = _api.GetSyncStates()
+                    .Find(s => string.Equals(s.Entity, StockEntity, StringComparison.OrdinalIgnoreCase));
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("Stock sync state: " + ex.Message);
+                return;
+            }
+            if (state == null) return;
+
+            var requested = state.RequestedUtc.HasValue;
+            var due = _cfg.StockSyncMinutes > 0
+                && (state.LastSuccessUtc == null
+                    || Utc(state.LastSuccessUtc.Value).AddMinutes(_cfg.StockSyncMinutes) <= DateTime.UtcNow);
+            if (!requested && !due) return;
+
+            Log.Info("Stock sync " + (requested ? "requested from Admin" : "due") + " - reading Sage...");
+            var sw = Stopwatch.StartNew();
+            try
+            {
+                EnsureSage(ref sage);
+                var stock = sage.ListStock(0);
+                var readMs = (int)sw.ElapsedMilliseconds;
+                var result = _api.PutStock(new StockSnapshot
+                {
+                    Machine = _machine,
+                    Company = sage.Describe(),
+                    ReadMs = readMs,
+                    Stock = stock,
+                });
+                Log.Info("Stock sync done: " + result.Stock + " products (Sage read "
+                    + (readMs / 1000.0).ToString("N0", CultureInfo.InvariantCulture) + "s)");
+            }
+            catch (Exception ex)
+            {
+                if (ex is SageConnectException) Log.Error("Stock sync: cannot get into Sage - " + ex.Message);
+                else Log.Error("Stock sync failed: " + ex.Message, ex);
+                DisposeSage(ref sage);
+                try { _api.SyncFailed(StockEntity, ex.Message); }
+                catch (Exception ex2) { Log.Error("Stock sync: could not record the failure: " + ex2.Message); }
+                _nextStockCheck = DateTime.UtcNow + SyncFailureBackoff;
+            }
         }
 
         // ---- sales mirror ----------------------------------------------------------------
