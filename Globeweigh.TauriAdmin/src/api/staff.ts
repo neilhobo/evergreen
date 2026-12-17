@@ -11,6 +11,9 @@ export interface StaffRow {
   passcode: string | null;
   disabled: boolean;
   costingAccess: boolean;
+  /** Gets the intercom's incoming-call card: their own setting, or their role's default
+   *  (Sales: no). Absent from an API older than the setting. */
+  intercomCalls?: boolean;
   roleIds: number[];
   /** STAFF_TAGS keys: extra features switched on for this person (not roles). */
   tags: string[];
@@ -94,4 +97,19 @@ export const getStaff = () => apiGet<StaffRow[]>("/staff");
 export const createStaff = (input: StaffInput) => apiPost<StaffRow>("/staff", input);
 export const updateStaff = (id: number, input: StaffInput) =>
   apiPut<StaffRow>(`/staff/${id}`, input);
+// A custom configuration: whether this person gets the intercom's incoming-call card.
+export const setStaffIntercomCalls = (id: number, enabled: boolean) =>
+  apiPut<StaffRow>(`/staff/${id}/intercom-calls`, { enabled });
+
+// What one role gives by default (the Role Config tab). A person's own setting overrides it.
+export interface RoleConfigRow {
+  roleId: number;
+  intercomCalls: boolean;
+}
+
+export const getRoleConfig = () => apiGet<RoleConfigRow[]>("/staff/role-config");
+// Returns every role, as it now stands.
+export const setRoleIntercomCalls = (roleId: number, enabled: boolean) =>
+  apiPut<RoleConfigRow[]>(`/staff/role-config/${roleId}/intercom-calls`, { enabled });
+
 export const deleteStaff = (id: number) => request<void>("DELETE", `/staff/${id}`);

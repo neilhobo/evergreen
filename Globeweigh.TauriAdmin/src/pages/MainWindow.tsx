@@ -9,9 +9,9 @@ import { isLocalDb } from "../config";
 import ComingSoon from "../components/ComingSoon";
 import UpdatePill from "../components/UpdatePill";
 import UiRefreshPill from "../components/UiRefreshPill";
+import WhatsNew from "../components/WhatsNew";
 import DbSwitcher from "../components/DbSwitcher";
 import IncomingCallOverlay from "../components/intercom/IncomingCallOverlay";
-import SyncDataButton from "../components/SyncDataButton";
 import WeighbridgeRecordsPage from "./weighbridge/WeighbridgeRecordsPage";
 import DispatchPage from "./dispatch/DispatchPage";
 import StockPage from "./stock/StockPage";
@@ -22,8 +22,8 @@ import ProductsPage from "./products/ProductsPage";
 import HauliersPage from "./hauliers/HauliersPage";
 import ReferenceDataPage from "./reference-data/ReferenceDataPage";
 import GateBarrierPage from "./gate-barrier/GateBarrierPage";
-import DevicesHubPage from "./devices/DevicesHubPage";
 import SuperAdminPage from "./super-admin/SuperAdminPage";
+import SyncDataPage from "./sync-data/SyncDataPage";
 import MyOrdersPage from "./sales/MyOrdersPage";
 import SageLinkPage from "./sage-link/SageLinkPage";
 import ReportsPage from "./reports/ReportsPage";
@@ -72,10 +72,8 @@ const MAIN_NAV: NavItem[] = [
 ];
 
 // "Globeweigh Admin" section — Globeweigh-internal tools restricted to this single named
-// user (not the GlobeweighAdmin role). Device Manager (mobile-app deployment) and Super
-// Admin are shown to the super-admin on the deployed server too; Device Manager and the
-// client-facing Devices overview are additionally shown in any local dev build so they can
-// be worked on from this PC. The username itself lives in types.ts, shared with the
+// user (not the GlobeweighAdmin role). Device Manager (mobile-app deployment) and the Devices
+// overview are views of Super Admin since 2026-12-16. The username itself lives in types.ts, shared with the
 // super-admin-only grid columns.
 // The Sales role sees this one page and nothing else: their own orders, sent to the office
 // for approval (see pages/sales/MyOrdersPage.tsx).
@@ -85,10 +83,11 @@ const SALES_NAV: NavItem[] = [
   { key: "my-customers", label: "Customers", icon: "Customers-96.png" },
 ];
 
-// Devices: the device overview and Device Manager as two tabs (pages/devices/DevicesHubPage).
-const DEVICES_NAV: NavItem = { key: "devices", label: "Devices", icon: "Computer-96.png" };
 const ADMIN_NAV: NavItem[] = [
   { key: "super-admin", label: "Super Admin", icon: "admin-96.png", superAdmin: true },
+  // Dev builds only, and the super-admin only: clones PROD into this PC's local database through
+  // the local API (the deployed API has no such endpoints). A full page, pages/sync-data.
+  { key: "sync-data", label: "Sync Data", icon: "Refresh-32.png", dev: true, superAdmin: true },
 ];
 
 // The nav this user actually gets. One source of truth: the sidebar renders it, and the
@@ -128,12 +127,7 @@ function navFor(user: AdminUserDto, staged: Staged): { main: NavItem[]; admin: N
       ),
       ...SALES_NAV,
     ],
-    // Device Manager is the one either/or case: the super-admin (on the deployed server
-    // too, not just dev), or any local dev build.
-    admin: [
-      ...(superAdmin || import.meta.env.DEV ? [DEVICES_NAV] : []),
-      ...ADMIN_NAV.filter(visible),
-    ] as NavItem[],
+    admin: ADMIN_NAV.filter(visible),
   };
 }
 
@@ -263,12 +257,12 @@ function MainWindowBody({ user }: { user: AdminUserDto }) {
         return <GateBarrierPage user={user} />;
       case "super-admin":
         return <SuperAdminPage user={user} />;
+      case "sync-data":
+        return <SyncDataPage />;
       case "my-orders":
         return <MyOrdersPage user={user} />;
       case "my-customers":
         return <CustomersSuppliersPage user={user} mine />;
-      case "devices":
-        return <DevicesHubPage user={user} />;
       default:
         return <ComingSoon section={selected.label} />;
     }
@@ -318,13 +312,10 @@ function MainWindowBody({ user }: { user: AdminUserDto }) {
               card — only ever one of the two is on screen. */}
           <UpdatePill sidebarOpen={sidebarOpen} onActiveChange={setShellUpdate} />
           {!shellUpdate && <UiRefreshPill sidebarOpen={sidebarOpen} />}
-          {/* Dev-only tools, side by side to save height (stacked again when collapsed). */}
-          {import.meta.env.DEV && (
-            <div className="sidebar-dev-tools">
-              <SyncDataButton sidebarOpen={sidebarOpen} />
-              <DbSwitcher sidebarOpen={sidebarOpen} />
-            </div>
-          )}
+          {/* Published release notes: the button, and the panel it opens (once by itself). */}
+          <WhatsNew sidebarOpen={sidebarOpen} />
+          {/* Dev-only: flips the app between the local and PROD API/database. */}
+          {import.meta.env.DEV && <DbSwitcher sidebarOpen={sidebarOpen} />}
           <div className="sidebar-version">
             {sidebarOpen ? (
               <>

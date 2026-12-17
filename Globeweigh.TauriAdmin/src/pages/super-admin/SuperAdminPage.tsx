@@ -8,13 +8,18 @@ import ScaleRelayStylesPanel from "./ScaleRelayStylesPanel";
 import OilTanksAccessPanel from "./OilTanksAccessPanel";
 import OpenOrdersStylesPanel from "./OpenOrdersStylesPanel";
 import LoginHistoryPanel from "./LoginHistoryPanel";
+import ReleaseNotesPanel from "./ReleaseNotesPanel";
 import IntercomPage from "../intercom/IntercomPage";
+import DevicesPage from "../devices/DevicesPage";
+import SystemDevicesPage from "../system-devices/SystemDevicesPage";
 
 // Globeweigh-internal setup, super-admin only (the "Globeweigh Admin" nav section).
 // Same master/detail shape as the Admin page: a list of views on the left, the selected
 // one's panel on the right. Add a view by adding an ITEMS row and a case below.
-type View = "email" | "staging" | "styles" | "order-styles" | "oil-tanks" | "intercom" | "logins";
+type View = "release-notes" | "email" | "staging" | "styles" | "order-styles" | "oil-tanks" | "intercom" | "logins" | "devices" | "device-manager";
 const ITEMS: { key: View; label: string }[] = [
+  // The draft each deploy leaves: reword, set who sees each line, publish — see ReleaseNotesPanel.tsx.
+  { key: "release-notes", label: "Release notes" },
   { key: "email", label: "Email Setup" },
   // Features that are built and deployed but not switched on yet — see src/features.tsx.
   { key: "staging", label: "Staging" },
@@ -28,6 +33,11 @@ const ITEMS: { key: View; label: string }[] = [
   { key: "intercom", label: "Intercom" },
   // Every sign-in to TauriAdmin / the mobile app, failed ones and Switch user (dbo.LoginEvent).
   { key: "logins", label: "Login History" },
+  // Every device registered on the system, with Remote Connect — pages/system-devices. Still being
+  // built out, so dev builds only.
+  ...(import.meta.env.DEV ? [{ key: "devices" as const, label: "Devices" }] : []),
+  // Mobile-app deployment: the Picking tablets, release APKs and pushes — pages/devices.
+  { key: "device-manager", label: "Device Manager" },
 ];
 
 export default function SuperAdminPage(_props: { user: AdminUserDto }) {
@@ -57,6 +67,7 @@ export default function SuperAdminPage(_props: { user: AdminUserDto }) {
             </ul>
           </aside>
 
+          {view === "release-notes" && <ReleaseNotesPanel />}
           {view === "email" && <EmailSetupPanel />}
           {view === "staging" && <StagingPanel />}
           {view === "styles" && <ScaleRelayStylesPanel />}
@@ -64,6 +75,8 @@ export default function SuperAdminPage(_props: { user: AdminUserDto }) {
           {view === "oil-tanks" && <OilTanksAccessPanel />}
           {view === "intercom" && <IntercomPage embedded />}
           {view === "logins" && <LoginHistoryPanel />}
+          {view === "devices" && <SystemDevicesPage />}
+          {view === "device-manager" && <DevicesPage />}
         </div>
       </div>
     </div>

@@ -1,0 +1,53 @@
+{
+  "notes": [
+    {
+      "kind": "New",
+      "title": "What's new: see what changed in each update",
+      "body": "A What's new button at the bottom of the menu lists the changes in each update. It opens by itself when there is something you have not seen, and Show older goes back through earlier updates.",
+      "area": "Menu",
+      "audience": "everyone"
+    },
+    {
+      "kind": "New",
+      "title": "Choose who gets weighbridge intercom calls",
+      "body": "Each person now has an Intercom calls switch under Custom Configurations. Only people with it on get the incoming-call card when a driver presses the intercom.",
+      "area": "Admin › Staff (Login)",
+      "audience": "admins"
+    },
+    {
+      "kind": "New",
+      "title": "Role Config: set what each role gets by default",
+      "body": "A new Role Config tab sets the default for a whole role. Intercom calls start off for Sales and on for everyone else; a person's own switch overrides their role.",
+      "area": "Admin › Staff (Login)",
+      "audience": "admins"
+    },
+    {
+      "kind": "Improved",
+      "title": "Staff details shown beside the list",
+      "body": "Selecting a person shows their details in a column on the right, and the Edit dialog now has User and Configurations tabs.",
+      "area": "Admin › Staff (Login)",
+      "audience": "admins"
+    },
+    {
+      "kind": "Internal",
+      "title": "Release notes: draft, review and publish",
+      "body": "Super Admin > Release notes holds the draft each deploy leaves: reword, set who sees each line, publish, optional email summary.",
+      "area": "Super Admin",
+      "audience": "hidden"
+    },
+    {
+      "kind": "Internal",
+      "title": "Devices and Device Manager moved into Super Admin",
+      "body": "The separate Devices menu item is gone; both screens are now views of Super Admin.",
+      "area": "Super Admin",
+      "audience": "hidden"
+    },
+    {
+      "kind": "Internal",
+      "title": "Sync Data is a full page",
+      "body": "Dev builds only: the Sync Data dialog became its own page in the Globeweigh Admin menu.",
+      "area": "Globeweigh Admin",
+      "audience": "hidden"
+    }
+  ]
+}

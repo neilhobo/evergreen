@@ -1,0 +1,234 @@
+/* What's new: the sidebar button above the build number, and the panel it opens down the right
+   edge of the window. The list styles are shared with the preview on Super Admin > Release notes
+   (ReleaseNotesList), so what is reviewed there is what staff get. */
+
+.button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 10px 2px;
+    padding: 7px 10px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.04);
+    color: rgba(255, 255, 255, 0.82);
+    font: 500 11.5px/1 var(--app-font);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s;
+}
+
+.button:hover {
+    background: rgba(255, 255, 255, 0.1);
+    border-color: rgba(255, 255, 255, 0.28);
+}
+
+.buttonCollapsed {
+    justify-content: center;
+    margin: 0 8px 2px;
+    padding: 9px 0;
+}
+
+.dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.28);
+}
+
+/* Something this user has not read yet. */
+.dotOn {
+    background: #4ade80;
+    box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.22);
+}
+
+.scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 250;
+    background: rgba(15, 23, 42, 0.32);
+    display: flex;
+    justify-content: flex-end;
+}
+
+.panel {
+    width: 460px;
+    max-width: 100vw;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    background: #fff;
+    box-shadow: -12px 0 32px rgba(15, 23, 42, 0.18);
+    font-family: var(--app-font);
+    color: #0f172a;
+    animation: slideIn 0.2s ease-out;
+}
+
+@keyframes slideIn {
+    from { transform: translateX(24px); opacity: 0; }
+    to   { transform: translateX(0);    opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .panel { animation: none; }
+}
+
+.header {
+    flex: none;
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 22px 24px 14px;
+}
+
+.headerText {
+    flex: 1;
+    min-width: 0;
+}
+
+.eyebrow {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: #15803d;
+}
+
+.title {
+    margin: 2px 0 0;
+    font-size: 21px;
+    font-weight: 600;
+}
+
+.close {
+    flex: none;
+    width: 32px;
+    height: 32px;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    background: #fff;
+    color: #334155;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.close:hover {
+    background: #f1f5f9;
+}
+
+.scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0 24px 8px;
+}
+
+.empty {
+    margin: 12px 0;
+    font-size: 13px;
+    color: #64748b;
+}
+
+.release + .release {
+    margin-top: 22px;
+    padding-top: 18px;
+    border-top: 1px solid #e2e8f0;
+}
+
+.releaseDate {
+    font-size: 12.5px;
+    color: #475569;
+}
+
+.group {
+    margin-top: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.kind {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+}
+
+.kindNew { color: #15803d; }
+.kindImproved { color: #1d4ed8; }
+.kindFixed { color: #9a3412; }
+.kindInternal { color: #475569; }
+
+.note {
+    padding: 11px 14px;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+}
+
+.noteTitle {
+    font-size: 13.5px;
+    font-weight: 600;
+    line-height: 1.35;
+}
+
+.noteBody {
+    margin-top: 3px;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: #475569;
+}
+
+.noteArea {
+    margin-top: 6px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11.5px;
+    color: #64748b;
+}
+
+.adminsOnly {
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: #eef2f7;
+    font-size: 10.5px;
+    font-weight: 500;
+    color: #475569;
+}
+
+.footer {
+    flex: none;
+    padding: 14px 24px 20px;
+    border-top: 1px solid #eef2f7;
+}
+
+.gotIt {
+    height: 36px;
+    padding: 0 22px;
+    border: 0;
+    border-radius: 6px;
+    background: var(--primary);
+    color: #fff;
+    font: 500 13px/1 var(--app-font);
+    cursor: pointer;
+}
+
+.gotIt:hover {
+    background: var(--primary-hover);
+}
+
+/* Show older: under the last release in the list. */
+.older {
+    display: block;
+    margin: 18px 0 10px;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: 500 12.5px/1 var(--app-font);
+    color: var(--accent-blue);
+    cursor: pointer;
+}
+
+.older:hover { text-decoration: underline; }
+.older:disabled { color: #64748b; cursor: default; text-decoration: none; }

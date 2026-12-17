@@ -10,20 +10,18 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Globeweigh.Api.Controllers;
 
-// Product costing (Products > Costing): what a bag costs to make, against every costing zone's
+// Product costing (Costing > Cost to make): what a bag costs to make, against every costing zone's
 // price. One read returns the whole sheet — rates, materials, zones, and every finished product
 // with its cost worked out — and every write returns the sheet again, so the screen never shows
 // a cost the server did not calculate.
 //
-// Staged (FeatureFlag ProductCosting): while it is off only the super-admin gets in; once it is
-// on, office admins do too. Costs and margins are not for every signed-in user, so it is refused
-// here, not just hidden. Every change is audited in SaveChanges (AuditedEntities, "ProductCosting").
+// For office admins and the super-admin. Costs and margins are not for every signed-in user, so
+// it is refused here, not just hidden. Every change is audited in SaveChanges (AuditedEntities, "ProductCosting").
 [ApiController]
 [Authorize]
 [Route("api/product-costing")]
 public class ProductCostingController : ControllerBase
 {
-    private const string Feature = "ProductCosting";
     // eUserRole: GlobeweighAdmin 1, OfficeAdmin 2.
     private static readonly int[] OfficeRoles = { 1, 2 };
     private const int FinishedProductTypeId = 1;
@@ -35,8 +33,6 @@ public class ProductCostingController : ControllerBase
     private async Task<bool> CanUseAsync(CancellationToken ct)
     {
         if (await this.IsSuperAdminAsync(_db, ct)) return true;
-        var on = await _db.Set<FeatureFlagEntity>().AsNoTracking().AnyAsync(f => f.Name == Feature && f.Enabled, ct);
-        if (!on) return false;
         var id = this.GetUserId();
         return await _db.GlobeweighUsers.AsNoTracking().AnyAsync(u => u.Id == id && u.DateDeleted == null && OfficeRoles.Contains(u.RoleId), ct)
             || await _db.Set<UserRoleEntity>().AsNoTracking().AnyAsync(r => r.UserId == id && OfficeRoles.Contains(r.RoleId), ct);
@@ -45,7 +41,7 @@ public class ProductCostingController : ControllerBase
     private ObjectResult Refused() =>
         StatusCode(403, new { message = "Product costing is not available to this user." });
 
-    // GET /api/product-costing/access/me — whether Products offers the Costing tab.
+    // GET /api/product-costing/access/me — whether Costing offers the Cost to make tab.
     [HttpGet("access/me")]
     public async Task<ActionResult<object>> AccessMe(CancellationToken ct = default) =>
         new { canView = await CanUseAsync(ct) };

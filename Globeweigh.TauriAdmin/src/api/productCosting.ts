@@ -85,7 +85,7 @@ export interface ProductCostInput {
   baseMaterialId?: number;
 }
 
-/** Whether Products offers the Costing tab to the signed-in user. */
+/** Whether Costing offers the Cost to make tab to the signed-in user. */
 export const getProductCostingAccess = () => apiGet<{ canView: boolean }>(`/product-costing/access/me`);
 export const getCostingSheet = () => apiGet<CostingSheet>(`/product-costing`);
 export const updateCostRates = (input: Partial<CostRates>) => apiPut<CostingSheet>(`/product-costing/rates`, input);

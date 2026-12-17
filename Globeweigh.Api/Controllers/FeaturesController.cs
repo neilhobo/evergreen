@@ -63,6 +63,19 @@ public class FeaturesController : ControllerBase
         flag.Enabled = input.Enabled;
         flag.DateChanged = DateTime.Now;
         flag.ChangedById = this.GetUserId();
+
+        // Release notes held behind this feature become readable now, so they show as new in
+        // the What's new panel from this moment (see ReleaseNotesController).
+        if (input.Enabled)
+        {
+            var held = await (from n in _db.Set<ReleaseNoteEntity>()
+                              join r in _db.Set<AppReleaseEntity>() on n.ReleaseId equals r.Id
+                              where n.Feature == name && n.VisibleFrom == null
+                                    && n.Audience != NoteAudience.Hidden
+                                    && r.Status == ReleaseStatus.Published
+                              select n).ToListAsync(ct);
+            foreach (var n in held) n.VisibleFrom = DateTime.Now;
+        }
         await _db.SaveChangesAsync(ct);
 
         return await All(ct);

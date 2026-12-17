@@ -620,110 +620,7 @@ input {
   box-shadow: 0 0 6px rgba(245, 179, 1, 0.7);
 }
 
-/* Dev-only "Sync Data" button (sits just above the DB switcher). */
-.sidebar-sync-data {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 8px 8px 0;
-  padding: 5px 8px;
-  border-radius: 6px;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-  color: rgba(255, 255, 255, 0.85);
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  text-align: left;
-}
-
-/* Sync Data + DB switch share one row; each button drops its own top/side margin inside it. */
-.sidebar-dev-tools {
-  display: flex;
-  gap: 6px;
-  margin: 8px 8px 0;
-}
-
-.sidebar:not(.open) .sidebar-dev-tools {
-  flex-direction: column;
-}
-
-.sidebar-dev-tools > .sidebar-sync-data,
-.sidebar-dev-tools > .sidebar-db-switch {
-  flex: 1 1 0;
-  min-width: 0;
-  margin: 0;
-}
-
-.sidebar-sync-data:hover {
-  background: rgba(255, 255, 255, 0.12);
-}
-
-.sync-data-icon {
-  font-size: 13px;
-  line-height: 1;
-}
-
-/* Fill the dialog body so the footer can anchor to the bottom edge. */
-.sync-data-modal {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-}
-
-/* Solid white content panel, inset ~5px from the modal edges so the modal's
-   gradient surface shows as a thin gutter around it (the footer sits below). */
-.sync-data-panel {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  background: #fff;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  margin: -9px -11px 5px;
-  padding: 14px 16px;
-}
-
-/* Two equal halves filling the panel, with a full-height divider between them.
-   All content lives in the left half (top-aligned); the right half is reserved. */
-.sync-split {
-  flex: 1;
-  display: grid;
-  /* Left (form) column fixed at its original width; the extra dialog width all
-     goes to the right (preview) column. */
-  grid-template-columns: 268px 1fr;
-}
-.sync-split-left {
-  min-width: 0;
-  padding-right: 18px;
-  border-right: 1px solid var(--border);
-}
-.sync-split-right {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  padding-left: 18px;
-  overflow: auto;
-}
-
-.sync-preview-placeholder {
-  color: var(--text-secondary, #777);
-  font-size: 12px;
-  font-style: italic;
-}
-
-/* Loading state while a preview is generating. */
-.sync-preview-loading {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  text-align: center;
-}
-
+/* A small spinner (pages/stock/MakeCurrentStockModal). */
 .sync-spinner {
   width: 28px;
   height: 28px;
@@ -737,204 +634,6 @@ input {
   to {
     transform: rotate(360deg);
   }
-}
-
-.sync-preview-loading-title {
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.sync-progress-bar {
-  width: 70%;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--border);
-  overflow: hidden;
-}
-
-.sync-progress-fill {
-  width: 40%;
-  height: 100%;
-  border-radius: 2px;
-  background: var(--primary);
-  animation: sync-progress 1.1s ease-in-out infinite;
-}
-
-@keyframes sync-progress {
-  0% {
-    margin-left: -40%;
-  }
-  100% {
-    margin-left: 100%;
-  }
-}
-
-.sync-preview-sub {
-  font-size: 11px;
-  color: var(--text-secondary, #777);
-}
-
-.sync-preview-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 11px;
-}
-
-.sync-preview-table th,
-.sync-preview-table td {
-  padding: 3px 6px;
-  text-align: left;
-  vertical-align: top;
-  border-bottom: 1px solid var(--border);
-  white-space: nowrap;
-}
-
-.sync-preview-table td {
-  color: var(--text-heading);
-}
-
-.sync-preview-table th:not(:first-child),
-.sync-preview-table td:not(:first-child) {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.sync-preview-table th {
-  color: var(--text-secondary, #777);
-  font-weight: 600;
-}
-
-/* Grey text boxes in the Sync Data form. */
-.sync-data-panel .form-input {
-  background: #f0f0f0;
-}
-
-.sync-data-preview-row {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  margin-top: 12px;
-}
-
-/* Choose-tables picker. */
-.choose-tables {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-}
-
-.choose-tables-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.choose-tables-list {
-  flex: 1;
-  overflow: auto;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: #fff;
-}
-
-.choose-tables-list li {
-  border-bottom: 1px solid var(--border);
-}
-
-.choose-tables-list li:last-child {
-  border-bottom: none;
-}
-
-.choose-tables-list label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 10px;
-  font-size: 12px;
-  color: var(--text-heading);
-  cursor: pointer;
-}
-
-.choose-tables-list input {
-  cursor: pointer;
-  accent-color: var(--primary);
-}
-
-.sync-data-modal p {
-  margin: 0 0 12px;
-  font-size: 13px;
-  line-height: 1.4;
-}
-
-.sync-data-warn {
-  color: #b00020;
-  font-size: 11px;
-}
-
-.sync-data-ok {
-  color: #2e7d32;
-}
-
-.sync-data-running {
-  font-style: italic;
-}
-
-.sync-data-summary {
-  color: var(--text-secondary, #555);
-  font-size: 12px;
-}
-
-.sync-data-failures {
-  margin: 0 0 12px;
-  font-size: 12px;
-  color: #b00020;
-}
-
-.sync-data-failures ul {
-  margin: 4px 0 0;
-  padding-left: 18px;
-  max-height: 160px;
-  overflow: auto;
-}
-
-.sync-data-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 16px;
-}
-
-/* Footer strip keeps the modal's gradient surface (not the white content above):
-   a full-width bar bled to the dialog's side and bottom edges. The white panel
-   above grows (flex:1) to fill the dialog, so the footer sits directly beneath it. */
-.sync-data-modal .sync-data-actions {
-  margin: 0 -16px -14px;
-  padding: 10px 16px;
-  background: #fff var(--page-gradient);
-  border-top: 1px solid var(--border);
-  border-radius: 0 0 4px 4px;
-}
-
-/* Test-connection button + inline result message. */
-.sync-data-test-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 4px 0 14px;
-  font-size: 12px;
-}
-
-.sync-data-test-row .sync-data-ok,
-.sync-data-test-row .sync-data-warn {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.3;
-  word-break: break-word;
 }
 
 /* Dev-only DB switcher button (sits just above the build number). */
@@ -2804,6 +2503,128 @@ input[type="datetime-local"].form-input::-webkit-datetime-edit {
 .type-badge.ut-2 { background: #fef3c7; color: #92400e; }   /* Touch */
 .type-badge.ut-3 { background: #ede9fe; color: #5b21b6; }   /* Both */
 .type-badge.ut-4 { background: #fee2e2; color: #b91c1c; }   /* No login */
+
+/* Admin > Staff (Login): the page's tab strip (Staff List | Role Config) over whichever tab
+   is showing. */
+.staff-page {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Role Config's ticks sit in the middle of their column. */
+.staff-page .data-table td input[type="checkbox"] {
+  margin: 0;
+  vertical-align: middle;
+}
+
+/* Admin > Staff (Login): the selected person's details, a fixed column right of the grid that
+   is always there. Its rows are DetailPanel.module.css's, set in 14px like the title above. */
+.staff-side {
+  width: 300px;
+}
+
+.staff-side-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 10px 14px 12px;
+  overflow-y: auto;
+}
+
+/* The label column is cut from DetailPanel's 104px to just clear the longest label here
+   ("Annual Leave"), so the values sit close to their labels. */
+.staff-side-body > section > div {
+  grid-template-columns: 74px minmax(0, 1fr);
+  column-gap: 8px;
+}
+
+/* A row whose value sits under its label, the full width of the column (Username). */
+.staff-side .staff-side-stacked {
+  display: block;
+}
+
+.staff-side .staff-side-stacked > span {
+  display: block;
+}
+
+/* A Custom Configurations switch: a tick box with what it currently means beside it. */
+.staff-side-switch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+/* Its row centres label, box and text on one line (the other rows sit on the text baseline,
+   which a tick box drags down). */
+.staff-side-body > section > div:has(.staff-side-switch) {
+  align-items: center;
+}
+
+.staff-side-switch input {
+  margin: 0;
+}
+
+/* Nobody selected: a quiet dashed card in place of the details. */
+.staff-side-empty {
+  margin: 14px;
+  padding: 28px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 6px;
+  background: #f8fafc;
+  color: #94a3b8;
+  font-size: 11.5px;
+  line-height: 1.45;
+  text-align: center;
+}
+
+.staff-side-empty strong {
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* A blank head-and-shoulders outline, drawn in CSS. */
+.staff-side-empty-mark {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  margin-bottom: 4px;
+  border: 1.5px dashed #cbd5e1;
+  border-radius: 50%;
+  overflow: hidden;
+}
+
+.staff-side-empty-mark::before,
+.staff-side-empty-mark::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #cbd5e1;
+  border-radius: 50%;
+}
+
+.staff-side-empty-mark::before {
+  top: 7px;
+  width: 10px;
+  height: 10px;
+}
+
+.staff-side-empty-mark::after {
+  top: 20px;
+  width: 22px;
+  height: 18px;
+}
 
 /* A Staff tag in the Staff grid's Tags column (not a role: an extra feature for the person). */
 .staff-tag {

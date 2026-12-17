@@ -29,6 +29,11 @@ public partial class GlobeweighUser
     // See Migrations/AddGlobeweighUserOilTanksAccess.sql and OilTanksController.
     public bool OilTanksAccess { get; set; }
 
+    // Gets the intercom's incoming-call card. null = their role decides (Role Config). Set in
+    // Admin > Staff (Login). See Migrations/AddGlobeweighUserIntercomCalls.sql and
+    // Auth/IntercomCallAccess.cs.
+    public bool? IntercomCalls { get; set; }
+
     public byte[]? Signature { get; set; }
 
     public byte[]? SignatureImage { get; set; }

@@ -4,11 +4,13 @@ import Modal from "../../components/Modal";
 import { messageDialog } from "../../components/confirmDialog";
 import {
   ASSIGNABLE_ROLES,
+  RoleConfigRow,
   STAFF_TAGS,
   StaffInput,
   StaffRow,
   UserType,
   createStaff,
+  setStaffIntercomCalls,
   updateStaff,
 } from "../../api/staff";
 import {
@@ -29,6 +31,8 @@ interface Props {
   onClose: (saved: boolean) => void;
   /** Whoever is signed in can manage Annual Leave: show (and save) the Annual Leave section. */
   canManageLeave?: boolean;
+  /** What each role gives by default (Role Config), for the Configurations tab. */
+  roleConfig?: RoleConfigRow[];
 }
 
 const NO_LEAVE: LeaveProfile = {
@@ -55,7 +59,7 @@ const USER_TYPES:{ id: number; label: string }[] = [
 // The person is the Staff user; Annual Leave keeps only their leave profile, set here (the
 // section shows only to whoever can manage Annual Leave). "No login" is for staff who are in
 // Annual Leave but never sign in to anything: drivers, the factory floor.
-export default function StaffEditModal({ existing, onClose, canManageLeave = false }: Props) {
+export default function StaffEditModal({ existing, onClose, canManageLeave = false, roleConfig = [] }: Props) {
   const isNew = existing === null;
   const [userTypeId, setUserTypeId] = useState(existing?.userTypeId ?? UserType.Both);
   const [firstName, setFirstName] = useState(existing?.firstName ?? "");
@@ -78,6 +82,15 @@ export default function StaffEditModal({ existing, onClose, canManageLeave = fal
   // The tag whose "i" popup is open, and where on the window it is drawn.
   const [infoTag, setInfoTag] = useState<{ key: string; left: number; top?: number; bottom?: number } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<"user" | "config">("user");
+  // Configurations > Intercom: null until the box is clicked. Until then it shows what the
+  // person has now, or (new user, or the role changed here) what the chosen role gives on the
+  // Role Config tab (failing that, the built-in: not Sales, everyone else).
+  const [intercomTouched, setIntercomTouched] = useState<boolean | null>(null);
+  const roleUnchanged = !!existing && (existing.roleIds ?? []).includes(roleId);
+  const roleGives = roleConfig.find((r) => r.roleId === roleId)?.intercomCalls ?? roleId !== 6;
+  const intercomCalls =
+    intercomTouched ?? (roleUnchanged && existing?.intercomCalls !== undefined ? existing.intercomCalls : roleGives);
   // Annual Leave: the profile as loaded (null until it is), what is on screen, and the lists.
   const [leaveLoaded, setLeaveLoaded] = useState<LeaveProfile | null>(null);
   const [leave, setLeave] = useState<LeaveProfile>(NO_LEAVE);
@@ -148,6 +161,15 @@ export default function StaffEditModal({ existing, onClose, canManageLeave = fal
     setBusy(true);
     try {
       const saved = isNew ? await createStaff(input) : await updateStaff(existing!.id, input);
+      // A custom configuration, saved on its own call: only when the box differs from what the
+      // save left them with (and never against an API from before the setting).
+      if (showOfficeFields && saved.intercomCalls !== undefined && saved.intercomCalls !== intercomCalls) {
+        try {
+          await setStaffIntercomCalls(saved.id, intercomCalls);
+        } catch (err) {
+          void messageDialog("The user was saved, but their Intercom setting was not.\n" + (err as Error).message);
+        }
+      }
       // Only once it has loaded (so nothing is overwritten unseen), and when they are in or were.
       if (canManageLeave && leaveLoaded && (leave.enrolled || leaveLoaded.enrolled)) {
         try {
@@ -186,7 +208,52 @@ export default function StaffEditModal({ existing, onClose, canManageLeave = fal
           left (with the Disabled tick at its foot), the role on the right. */}
       <div className="pe-form">
         <div className="ld-panel">
-          <div className="pe-body us-body">
+          {/* Two tabs: who the user is, and the features set for them alone. Both are laid out
+              in the same cell, the one not showing merely hidden, so the dialog keeps one size
+              and nothing typed is lost on a switch. */}
+          <div className="us-tabs" role="tablist">
+            {(
+              [
+                ["user", "User"],
+                ["config", "Configurations"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={tab === key}
+                className={cx("us-tab", tab === key && "active")}
+                onClick={() => setTab(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="us-tab-stack">
+          <div className={cx("us-config", tab !== "config" && "us-tab-off")} inert={tab !== "config"}>
+            <section className={styles.section}>
+              <h3 className={styles.sectionTitle}>Custom Configurations</h3>
+              <div className={cx(styles.field, "ld-row")}>
+                <span className={styles.fieldLabel}>Intercom</span>
+                {showOfficeFields ? (
+                  <label className="ld-check">
+                    <input
+                      type="checkbox"
+                      checked={intercomCalls}
+                      onChange={(e) => setIntercomTouched(e.target.checked)}
+                    />
+                    <span>Incoming calls</span>
+                  </label>
+                ) : (
+                  <span className="ld-static">
+                    <span className={styles.muted}>No office login</span>
+                  </span>
+                )}
+              </div>
+            </section>
+          </div>
+          <div className={cx("pe-body us-body", tab !== "user" && "us-tab-off")} inert={tab !== "user"}>
             <section className={styles.section}>
               <h3 className={cx(styles.sectionTitle, styles.sectionTitleRow)}>
                 <span>User Details</span>
@@ -439,6 +506,7 @@ export default function StaffEditModal({ existing, onClose, canManageLeave = fal
               </section>
             )}
             </div>
+          </div>
           </div>
         </div>
       </div>

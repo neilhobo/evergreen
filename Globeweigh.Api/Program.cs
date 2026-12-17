@@ -40,6 +40,8 @@ builder.Services.AddScoped<JwtTokenService>();
 
 // Outbound email via the account set up in Super Admin > Email Setup.
 builder.Services.AddScoped<EmailSender>();
+// Release notes: picks up the draft a deploy shipped (release-notes-pending.json).
+builder.Services.AddScoped<ReleaseDraftImporter>();
 // Delivery notes rendered to PDF by headless Chrome, for the dispatch confirmation's attachments.
 // A singleton: it keeps recent renders so a note is not rendered once per address.
 builder.Services.AddSingleton<DeliveryNotePdfRenderer>();
@@ -110,6 +112,14 @@ builder.Services.AddRateLimiter(options =>
 });
 
 var app = builder.Build();
+
+// Release notes: turn the draft the deploy left beside the API into a Draft release. In the
+// background so a slow or absent database cannot hold the start up; it never throws.
+_ = Task.Run(async () =>
+{
+    using var scope = app.Services.CreateScope();
+    await scope.ServiceProvider.GetRequiredService<ReleaseDraftImporter>().ImportPendingAsync();
+});
 
 // Identity stamp on every response. Dev UIs check for it so a foreign API squatting on the
 // dev port (another project's dev server took it twice — 5199, then 5299) fails with a

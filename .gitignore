@@ -14,3 +14,6 @@ Globeweigh.Api/_companions/
 
 # Store-version manifest for the mobile app: lives on the server only (MobileAppController)
 Globeweigh.Api/mobile-version.json
+
+# Release-notes draft staged beside the dev API to test the import (the deploy writes the real one into the publish)
+Globeweigh.Api/release-notes-pending.json

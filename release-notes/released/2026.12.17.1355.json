@@ -1,0 +1,18 @@
+{
+  "notes": [
+    {
+      "kind": "New",
+      "title": "Cost to make: what each bag costs and the profit in every zone",
+      "body": "Costing has a new Cost to make tab. It shows what each product costs to make per bag (peat or bark, additives, bag, pallet, hooding and labour) against the price in every costing zone, as margin, profit per bag or price. Recipes, raw material prices and rates are edited on the page, and every change is kept in its audit trail.",
+      "area": "Costing › Cost to make",
+      "audience": "admins"
+    },
+    {
+      "kind": "Improved",
+      "title": "Costing tabs renamed",
+      "body": "The Costing tab is now Product Pricing and Costing Setup is now Zone Setup. Nothing else about them has changed.",
+      "area": "Costing",
+      "audience": "everyone"
+    }
+  ]
+}

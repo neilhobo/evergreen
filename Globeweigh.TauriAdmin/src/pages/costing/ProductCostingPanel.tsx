@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { confirmDialog, messageDialog } from "../../../components/confirmDialog";
-import { AuditEntry, getAuditTrail } from "../../../api/audit";
+import { confirmDialog, messageDialog } from "../../components/confirmDialog";
+import { AuditEntry, getAuditTrail } from "../../api/audit";
 import {
   addProductCosting,
   CostedProduct,
@@ -14,12 +14,12 @@ import {
   updateCostRates,
   updateProductCosting,
   updateProductDose,
-} from "../../../api/productCosting";
-import { fmtDateTime } from "../../../format";
-import "../../../styles/LedgerGrid.css";
+} from "../../api/productCosting";
+import { fmtDateTime } from "../../format";
+import "../../styles/LedgerGrid.css";
 import "./ProductCosting.css";
 
-// Products > Costing: what a bag costs to make, and what is left of every zone's price.
+// Costing > Cost to make: what a bag costs to make, and what is left of every zone's price.
 //
 //   Zone comparison   one row per costed product, one column per costing zone
 //   Cost build-up     the cost line by line, with the recipe and pack details typed in place

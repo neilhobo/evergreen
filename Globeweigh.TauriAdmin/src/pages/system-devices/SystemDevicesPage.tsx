@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import DataTable, { Column } from "../../components/DataTable";
 import { confirmDialog, messageDialog } from "../../components/confirmDialog";
 import {
@@ -13,8 +13,6 @@ import { GateBarrierConfig, getConfig } from "../../api/gateBarrier";
 import { resolveVncWsUrl } from "../../config";
 import RemoteScreenModal from "../weighbridge/RemoteScreenModal";
 import { AdminUserDto } from "../../types";
-import cc from "../../styles/ContentCard.module.css";
-import PageHeader from "../../widgets/PageHeader";
 
 function fmtDateTime(s: string | null): string {
   if (!s) return "—";
@@ -29,8 +27,8 @@ function fmtDateTime(s: string | null): string {
 // config (TOUCH-IN / TOUCH-OUT) go via the GlobeweighService bridge; everything else
 // goes via the API's per-device bridge (droidVNC-NG on the tablets).
 // A dev build adds housekeeping tools (hard Delete, Hide, Show hidden).
-// Shown as the Devices tab of Devices (pages/devices/DevicesHubPage), which passes its tab strip in.
-export default function SystemDevicesPage({ tabs }: { user: AdminUserDto; tabs?: ReactNode }) {
+// Shown as Super Admin > Devices (dev builds only), inside that page's card, so no card or header of its own.
+export default function SystemDevicesPage(_props: { user?: AdminUserDto }) {
   const dev = import.meta.env.DEV;
   const [rows, setRows] = useState<SystemDevice[]>([]);
   const [loading, setLoading] = useState(true);
@@ -127,11 +125,7 @@ export default function SystemDevicesPage({ tabs }: { user: AdminUserDto; tabs?:
   ];
 
   return (
-    <div className={cc.page}>
-      <div className={cc.card}>
-        <PageHeader title="Devices" meta={`${rows.length} devices`} />
-        {tabs}
-        <div className={cc.body}>
+    <>
       <div className="po-open-layout system-devices">
         <div className="po-main">
           <DataTable
@@ -188,8 +182,6 @@ export default function SystemDevicesPage({ tabs }: { user: AdminUserDto; tabs?:
           )}
         </aside>
       </div>
-        </div>
-      </div>
 
       {connecting && selected && (
         <RemoteScreenModal
@@ -200,6 +192,6 @@ export default function SystemDevicesPage({ tabs }: { user: AdminUserDto; tabs?:
           onClose={() => setConnecting(false)}
         />
       )}
-    </div>
+    </>
   );
 }

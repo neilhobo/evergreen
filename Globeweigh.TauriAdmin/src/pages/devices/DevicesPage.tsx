@@ -1,9 +1,7 @@
-import { ReactNode, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import DataTable, { Column } from "../../components/DataTable";
 import { confirmDialog, messageDialog } from "../../components/confirmDialog";
 import { AdminUserDto } from "../../types";
-import cc from "../../styles/ContentCard.module.css";
-import PageHeader from "../../widgets/PageHeader";
 import DeviceDetailPanel from "./DeviceDetailPanel";
 import AddDeviceModal from "./AddDeviceModal";
 import {
@@ -30,8 +28,8 @@ function fmtSize(bytes: number): string {
 
 // Mobile-app deployment console (dev-only). Lists registered Picking devices, uploads
 // release APKs, and pushes a release to the per-device update queue the app polls.
-// Shown as the Device Manager tab of Devices (DevicesHubPage), which passes its tab strip in.
-export default function DevicesPage({ tabs }: { user: AdminUserDto; tabs?: ReactNode }) {
+// Shown as Super Admin > Device Manager, inside that page's card, so no card or header of its own.
+export default function DevicesPage(_props: { user?: AdminUserDto }) {
   const [devices, setDevices] = useState<DeviceRow[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
   const [online, setOnline] = useState<Record<number, boolean>>({});
@@ -237,11 +235,7 @@ export default function DevicesPage({ tabs }: { user: AdminUserDto; tabs?: React
   const activeDevice = devices.find((d) => d.id === activeId) ?? null;
 
   return (
-    <div className={cc.page}>
-      <div className={cc.card}>
-        <PageHeader title="Devices" meta={`${devices.length} devices`} />
-        {tabs}
-        <div className={cc.body}>
+    <>
       <div className="po-open-layout">
         <div className="po-main">
         <div className="toolbar">
@@ -320,8 +314,6 @@ export default function DevicesPage({ tabs }: { user: AdminUserDto; tabs?: React
           onSaved={load}
         />
       </div>
-        </div>
-      </div>
 
       {showAdd && (
         <AddDeviceModal
@@ -332,6 +324,6 @@ export default function DevicesPage({ tabs }: { user: AdminUserDto; tabs?: React
           }}
         />
       )}
-    </div>
+    </>
   );
 }

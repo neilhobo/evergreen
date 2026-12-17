@@ -1,3 +1,4 @@
+using Globeweigh.Api.Auth;
 using Globeweigh.Api.Data;
 using Globeweigh.Api.Data.Entities;
 using Microsoft.AspNetCore.Authorization;
@@ -55,7 +56,8 @@ public class StaffController : ControllerBase
                 .ToListAsync(ct))
             .ToLookup(t => t.UserId, t => t.Tag);
 
-        var rows = users.Select(u => ToRow(u, roles.Where(r => r.UserId == u.Id).Select(r => r.RoleId), tags[u.Id]));
+        var roleCfg = await IntercomCallAccess.RoleSettingsAsync(_db, ct);
+        var rows = users.Select(u => ToRow(u, roles.Where(r => r.UserId == u.Id).Select(r => r.RoleId), tags[u.Id], roleCfg));
         return Ok(rows);
     }
 
@@ -86,7 +88,8 @@ public class StaffController : ControllerBase
         var tags = await SyncTags(user.Id, input, ct);
         await _db.SaveChangesAsync(ct);
 
-        return ToRow(user, HasNoOfficeLogin(input.UserTypeId) ? Array.Empty<int>() : input.RoleIds ?? Array.Empty<int>(), tags);
+        return ToRow(user, HasNoOfficeLogin(input.UserTypeId) ? Array.Empty<int>() : input.RoleIds ?? Array.Empty<int>(), tags,
+            await IntercomCallAccess.RoleSettingsAsync(_db, ct));
     }
 
     // PUT /api/staff/{id} — update a staff user (+ resync role rows).
@@ -114,8 +117,10 @@ public class StaffController : ControllerBase
         await SyncRoles(id, input, ct);
         var tags = await SyncTags(id, input, ct);
         await _db.SaveChangesAsync(ct);
+        IntercomCallAccess.Forget(id); // their role may have changed, and with it the default
 
-        return ToRow(user, HasNoOfficeLogin(input.UserTypeId) ? Array.Empty<int>() : input.RoleIds ?? Array.Empty<int>(), tags);
+        return ToRow(user, HasNoOfficeLogin(input.UserTypeId) ? Array.Empty<int>() : input.RoleIds ?? Array.Empty<int>(), tags,
+            await IntercomCallAccess.RoleSettingsAsync(_db, ct));
     }
 
     // DELETE /api/staff/{id} — soft delete (DateDeleted).
@@ -128,6 +133,72 @@ public class StaffController : ControllerBase
         await _db.SaveChangesAsync(ct);
         return NoContent();
     }
+
+    // PUT /api/staff/{id}/intercom-calls — whether this person gets the intercom's incoming-call
+    // card (Selected Details > Custom Configurations). Stored only when it differs from what
+    // their role gives them (Role Config), so someone left on the default follows a later
+    // change of role or of the role's default.
+    [HttpPut("{id:int}/intercom-calls")]
+    public async Task<ActionResult<StaffRow>> SetIntercomCalls(
+        int id, [FromBody] StaffSwitchInput input, CancellationToken ct = default)
+    {
+        var user = await _db.GlobeweighUsers.FirstOrDefaultAsync(u => u.Id == id && u.DateDeleted == null, ct);
+        if (user == null) return NotFound(new { message = "That user no longer exists." });
+
+        var roles = await _db.Set<UserRoleEntity>().AsNoTracking()
+            .Where(r => r.UserId == id).Select(r => r.RoleId).ToListAsync(ct);
+        var tags = await _db.Set<UserTagEntity>().AsNoTracking()
+            .Where(t => t.UserId == id).Select(t => t.Tag).ToListAsync(ct);
+
+        var roleCfg = await IntercomCallAccess.RoleSettingsAsync(_db, ct);
+        user.IntercomCalls = input.Enabled == IntercomCallAccess.DefaultFor(EffectiveRoles(user, roles), roleCfg)
+            ? null
+            : input.Enabled;
+        await _db.SaveChangesAsync(ct);
+        IntercomCallAccess.Forget(id);
+
+        return ToRow(user, roles, tags, roleCfg);
+    }
+
+    // GET /api/staff/role-config — what each assignable role gives by default (the Role Config
+    // tab): one row per role, each configuration as it stands (set, or the built-in default).
+    [HttpGet("role-config")]
+    public async Task<ActionResult<IEnumerable<RoleConfigRow>>> RoleConfig(CancellationToken ct = default) =>
+        Ok(await RoleConfigRowsAsync(ct));
+
+    // PUT /api/staff/role-config/{roleId}/intercom-calls — whether the role gets the intercom's
+    // incoming-call card by default. People with their own setting keep it. Returns every role.
+    [HttpPut("role-config/{roleId:int}/intercom-calls")]
+    public async Task<ActionResult<IEnumerable<RoleConfigRow>>> SetRoleIntercomCalls(
+        int roleId, [FromBody] StaffSwitchInput input, CancellationToken ct = default)
+    {
+        if (!AssignableRoles.Contains(roleId)) return BadRequest(new { message = "That role cannot be configured." });
+
+        var row = await _db.Set<RoleConfigEntity>()
+            .FirstOrDefaultAsync(c => c.RoleId == roleId && c.ConfigKey == IntercomCallAccess.ConfigKey, ct);
+        if (row == null)
+        {
+            row = new RoleConfigEntity { RoleId = roleId, ConfigKey = IntercomCallAccess.ConfigKey };
+            _db.Add(row);
+        }
+        row.Enabled = input.Enabled;
+        await _db.SaveChangesAsync(ct);
+        IntercomCallAccess.ForgetAll();
+
+        return Ok(await RoleConfigRowsAsync(ct));
+    }
+
+    private async Task<List<RoleConfigRow>> RoleConfigRowsAsync(CancellationToken ct)
+    {
+        var roleCfg = await IntercomCallAccess.RoleSettingsAsync(_db, ct);
+        return AssignableRoles
+            .Select(r => new RoleConfigRow { RoleId = r, IntercomCalls = IntercomCallAccess.RoleGives(r, roleCfg) })
+            .ToList();
+    }
+
+    // Roles as the login reads them: the junction's, with the single RoleId column folded in.
+    private static IEnumerable<int> EffectiveRoles(GlobeweighUser u, IEnumerable<int> roleIds) =>
+        u.RoleId > 0 ? roleIds.Append(u.RoleId) : roleIds;
 
     private async Task SyncRoles(int userId, StaffInput input, CancellationToken ct)
     {
@@ -186,7 +257,8 @@ public class StaffController : ControllerBase
         return null;
     }
 
-    private static StaffRow ToRow(GlobeweighUser u, IEnumerable<int> roleIds, IEnumerable<string> tags) => new()
+    private static StaffRow ToRow(
+        GlobeweighUser u, IEnumerable<int> roleIds, IEnumerable<string> tags, IReadOnlyDictionary<int, bool> roleCfg) => new()
     {
         Id            = u.Id,
         UserTypeId    = u.UserTypeId,
@@ -197,6 +269,7 @@ public class StaffController : ControllerBase
         Passcode      = u.Passcode,
         Disabled      = u.Disabled,
         CostingAccess = u.CostingAccess,
+        IntercomCalls = IntercomCallAccess.Resolve(u.IntercomCalls, EffectiveRoles(u, roleIds), roleCfg),
         RoleIds       = roleIds.Distinct().OrderBy(r => r).ToArray(),
         Tags          = tags.Distinct().OrderBy(t => t).ToArray(),
     };
@@ -213,6 +286,8 @@ public class StaffRow
     public string? Passcode { get; set; }
     public bool Disabled { get; set; }
     public bool CostingAccess { get; set; }
+    // Gets the intercom's incoming-call card: their own setting, or their role's default.
+    public bool IntercomCalls { get; set; }
     public int[] RoleIds { get; set; } = Array.Empty<int>();
     // StaffTags keys: extra features switched on for this person (not roles).
     public string[] Tags { get; set; } = Array.Empty<string>();
@@ -231,4 +306,17 @@ public class StaffInput
     public int[]? RoleIds { get; set; }
     // null = leave the user's tags as they are.
     public string[]? Tags { get; set; }
+}
+
+// What one role gives by default (GET /api/staff/role-config).
+public class RoleConfigRow
+{
+    public int RoleId { get; set; }
+    public bool IntercomCalls { get; set; }
+}
+
+// One on/off configuration, for a user (PUT /api/staff/{id}/intercom-calls) or for a role.
+public class StaffSwitchInput
+{
+    public bool Enabled { get; set; }
 }

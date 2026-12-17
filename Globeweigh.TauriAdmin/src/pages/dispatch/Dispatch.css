@@ -1323,6 +1323,68 @@ select.cl-delivery-order {
   grid-template-columns: 380px minmax(0, 1fr);
 }
 
+/* The dialog's two tabs (User | Configurations): a ruled strip at the head of the panel, the
+   one in use dark with the primary underline lying on the rule. */
+.us-tabs {
+  display: flex;
+  gap: 22px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.us-tab {
+  position: relative;
+  padding: 2px 0 8px;
+  border: 0;
+  background: none;
+  font: 600 12px/1 var(--ui-font);
+  color: #94a3b8;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+
+.us-tab:hover {
+  color: #64748b;
+}
+
+.us-tab.active {
+  color: #0f172a;
+  cursor: default;
+}
+
+.us-tab.active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--primary);
+}
+
+/* Both tabs' bodies share one cell, so the dialog is as big as the larger and never jumps. */
+.us-tab-stack {
+  display: grid;
+}
+
+.us-tab-stack > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.us-tab-off {
+  visibility: hidden;
+}
+
+/* Configurations: one column of switches, held to the details column's width. */
+.us-config {
+  max-width: 380px;
+}
+
+.us-config .ld-row {
+  grid-template-columns: 124px minmax(0, 1fr);
+}
+
 /* User Type: the four choices along the row, never broken across lines. */
 .us-choices {
   display: flex;

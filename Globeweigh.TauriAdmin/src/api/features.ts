@@ -10,7 +10,6 @@ import { apiGet, apiPut } from "./client";
 // The names the server files flags under, so a caller cannot mistype one.
 export const FEATURE = {
   sageExport: "SageExport",
-  productCosting: "ProductCosting",
   lidlOrders: "LidlOrders",
 } as const;
 
@@ -54,14 +53,6 @@ export const STAGED_FEATURES: StagedFeature[] = [
       "Export to Sage button on Dispatch > Completed Orders: pre-test, then post the picked orders " +
       "to Sage as sales orders (the TEST company unless the server says Live).",
     whenOff: "No button; orders are keyed into Sage by hand.",
-  },
-  {
-    name: FEATURE.productCosting,
-    title: "Product Costing",
-    description:
-      "Costing tab on Products for office admins: cost to make each bag against every zone price, " +
-      "with profit and margin. Editable and audited.",
-    whenOff: "Super-admin only (lavender tab).",
   },
   {
     name: FEATURE.lidlOrders,

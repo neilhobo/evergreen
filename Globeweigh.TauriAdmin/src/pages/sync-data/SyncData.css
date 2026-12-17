@@ -1,0 +1,583 @@
+
+.sd {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  font: 400 12px/1.4 var(--ui-font);
+  color: #0f172a;
+  --sd-new: #15803d;
+  --sd-upd: #b45309;
+  --sd-del: #b91c1c;
+}
+
+.sd p {
+  margin: 0;
+}
+
+.sd-muted {
+  color: #64748b;
+}
+.sd-ok {
+  color: #15803d;
+  font-weight: 600;
+}
+.sd-bad {
+  color: #b91c1c;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.sd-note,
+.sd-placeholder {
+  color: #64748b;
+  font-size: 11.5px;
+}
+
+.sd-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ---- connection ---- */
+.sd-fields {
+  display: grid;
+  gap: 6px;
+}
+
+.sd-field {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.sd-field > span {
+  font-size: 11.5px;
+  color: #475569;
+}
+
+.sd-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.sd-status i {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #94a3b8;
+}
+
+.sd-status-ok {
+  color: #15803d;
+}
+.sd-status-ok i {
+  background: #22c55e;
+}
+.sd-status-bad {
+  color: #b91c1c;
+}
+.sd-status-bad i {
+  background: #dc2626;
+}
+.sd-status-busy i {
+  background: #f59e0b;
+  animation: sd-pulse 1s ease-in-out infinite;
+}
+
+@keyframes sd-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+/* ---- tables ---- */
+.sd-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  height: 100%;
+}
+
+.sd-picker-tools {
+  display: flex;
+  gap: 6px;
+}
+
+.sd-picker-tools .form-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.sd-picker-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 2px 0;
+  list-style: none;
+  overflow-y: auto;
+  border: 1px solid #d3dae4;
+  border-radius: 4px;
+  background: #ffffff;
+}
+
+.sd-picker-list li {
+  padding: 0 8px;
+}
+
+.sd-picker-list label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 22px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sd-picker-list label:hover {
+  color: #1d4ed8;
+}
+
+.sd-picker-list input {
+  margin: 0;
+}
+
+/* ---- changes ---- */
+.sd-changes {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sd-changes th,
+.sd-changes td {
+  padding: 4px 10px;
+  border-bottom: 1px solid #e5e9f0;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.sd-changes th {
+  position: sticky;
+  top: 0;
+  background: #f4f6fa;
+  border-bottom: 1px solid #bcc6d3;
+  font-weight: 500;
+  color: #475569;
+}
+
+.sd-changes th:first-child,
+.sd-changes td:first-child {
+  text-align: left;
+  font-weight: 600;
+}
+
+.sd .new {
+  color: var(--sd-new);
+}
+.sd .upd {
+  color: var(--sd-upd);
+}
+.sd .del {
+  color: var(--sd-del);
+}
+.sd-changes .zero {
+  color: #cbd5e1;
+}
+
+.sd-bar-cell {
+  width: 40%;
+}
+
+.sd-bar {
+  display: flex;
+  height: 8px;
+  border-radius: 4px;
+  background: #eef1f5;
+  overflow: hidden;
+}
+
+.sd-bar i.new {
+  background: #22c55e;
+}
+.sd-bar i.upd {
+  background: #f59e0b;
+}
+.sd-bar i.del {
+  background: #ef4444;
+}
+
+.sd-totals {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.sd-sync-btn {
+  white-space: nowrap;
+}
+
+/* ---- working / result ---- */
+.sd-working {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 26px 10px;
+  text-align: center;
+}
+
+.sd-working-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sd-spinner {
+  width: 26px;
+  height: 26px;
+  border: 3px solid #dbe2ec;
+  border-top-color: #1f2a44;
+  border-radius: 50%;
+  animation: sd-spin 0.8s linear infinite;
+}
+
+@keyframes sd-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.sd-progress {
+  width: 240px;
+  max-width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: #e5e9f0;
+  overflow: hidden;
+}
+
+.sd-progress div {
+  width: 40%;
+  height: 100%;
+  border-radius: 2px;
+  background: #1f2a44;
+  animation: sd-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes sd-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
+.sd-result {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 6px;
+  border: 1px solid #bbf7d0;
+  background: #f0fdf4;
+}
+
+.sd-result-bad {
+  border-color: #fecaca;
+  background: #fef2f2;
+}
+
+.sd-result-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #15803d;
+}
+
+.sd-result-bad .sd-result-title {
+  color: #b91c1c;
+}
+
+.sd-failures {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 11.5px;
+  color: #b91c1c;
+}
+
+.sd-scroll {
+  overflow-y: auto;
+}
+
+/* ---- the layout: PROD -> Local band on top, setup and changes beneath ---- */
+.sd-3 {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  background: #f4f6fa;
+}
+
+.sd-hero {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 18px;
+  border-radius: 10px;
+  background: #1f2a44;
+  color: #ffffff;
+}
+
+.sd-node {
+  flex: 0 1 220px;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.sd-node span {
+  display: block;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.sd-node b,
+.sd-node small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sd-node b {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sd-node small {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.sd-arrow {
+  flex: none;
+  display: flex;
+  gap: 5px;
+}
+
+/* Three chevrons pointing from PROD to local; they ripple while something is running. */
+.sd-arrow i {
+  width: 9px;
+  height: 9px;
+  border-top: 2px solid rgba(255, 255, 255, 0.45);
+  border-right: 2px solid rgba(255, 255, 255, 0.45);
+  transform: rotate(45deg);
+}
+
+.sd-arrow.moving i {
+  animation: sd-chev 0.9s linear infinite;
+}
+.sd-arrow.moving i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.sd-arrow.moving i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes sd-chev {
+  0%,
+  100% {
+    border-color: rgba(255, 255, 255, 0.25);
+  }
+  40% {
+    border-color: #ffffff;
+  }
+}
+
+.sd-hero-side {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  /* Straight after the Local box, not out at the far edge. */
+  align-items: flex-start;
+  gap: 8px;
+  margin-left: 10px;
+}
+
+/* The app's navy button would vanish on the navy band. */
+.sd-hero .sd-sync-btn:enabled {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #1f2a44;
+}
+
+.sd-hero .sd-status {
+  color: rgba(255, 255, 255, 0.75);
+}
+.sd-hero .sd-status-ok {
+  color: #86efac;
+}
+.sd-hero .sd-status-bad {
+  color: #fca5a5;
+}
+
+.sd-cards {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 12px;
+}
+
+.sd-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+  padding: 12px 14px;
+  background: #ffffff;
+  border: 1px solid #d3dae4;
+  border-radius: 10px;
+}
+
+.sd-card h2 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #475569;
+}
+
+.sd-card h2 .sd-totals {
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.sd-card-setup {
+  flex: 0 0 320px;
+}
+
+.sd-card-setup .sd-picker {
+  flex: 1;
+  height: auto;
+}
+
+.sd-card-changes {
+  flex: 1;
+}
+
+.sd-card-changes .sd-scroll {
+  flex: 1;
+  min-height: 0;
+}
+
+/* The Connection heading: a button that folds the fields away. */
+.sd-fold {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 600 12px/1.4 var(--ui-font);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #475569;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sd-fold:hover {
+  color: #1f2a44;
+}
+
+.sd-fold i {
+  width: 6px;
+  height: 6px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.12s;
+}
+
+.sd-fold.open i {
+  transform: rotate(45deg);
+}
+
+/* Included / Ignored, each with its count. */
+.sd-tabs {
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid #d3dae4;
+}
+
+.sd-tabs button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: -1px;
+  padding: 5px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  font: 500 11.5px/1.2 var(--ui-font);
+  color: #64748b;
+  cursor: pointer;
+}
+
+.sd-tabs button:hover {
+  color: #1f2a44;
+}
+
+.sd-tabs button.active {
+  border-bottom-color: #1f2a44;
+  color: #1f2a44;
+  font-weight: 600;
+}
+
+.sd-tabs b {
+  min-width: 18px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #e8edf4;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-align: center;
+  color: #475569;
+}
+
+.sd-tabs button.active b {
+  background: #1f2a44;
+  color: #ffffff;
+}
+
+.sd-picker-list li.sd-muted {
+  padding: 6px 8px;
+  white-space: normal;
+}

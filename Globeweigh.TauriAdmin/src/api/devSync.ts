@@ -1,4 +1,4 @@
-// Dev-only data sync API — backs the "Sync Data" button. Clones the whole PROD database
+// Dev-only data sync API — backs the Sync Data page (pages/sync-data). Clones the whole PROD database
 // into the LOCAL database (wipe + replace). Always targets the LOCAL API explicitly, so it
 // works regardless of which DB target the switcher is currently on (and can never run
 // against prod — the endpoint only exists on a Development-environment API anyway).
@@ -18,7 +18,7 @@ export interface SyncResult {
   message: string | null;
 }
 
-// Prod connection entered in the dialog. Leave user/password blank for integrated (Windows) auth.
+// Prod connection entered on the page. Leave user/password blank for integrated (Windows) auth.
 export interface ProdConn {
   server: string;
   database: string;
@@ -50,7 +50,7 @@ export const testProdConnection = (conn: ProdConn) =>
 
 // tables: a list of "schema.table" to restrict to, or null/undefined for all tables.
 // Both calls scan every table on both servers, so both take a signal — aborting it is what lets
-// the dialog's Cancel button stop a run that is taking longer than the developer wants to wait.
+// the page's Cancel button stop a run that is taking longer than the developer wants to wait.
 export const previewSync = (conn: ProdConn, tables?: string[] | null, signal?: AbortSignal) =>
   apiPostTo<PreviewResult>(
     DB_TARGET_URLS.local, "/dev-sync/preview", { ...conn, tables: tables ?? null }, signal);

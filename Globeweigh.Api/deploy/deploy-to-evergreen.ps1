@@ -88,6 +88,13 @@ if (-not $SkipUi) {
         -Target $srvAdmin -Name 'Admin UI' -AllowOlder:$AllowOlder
 }
 
+# --- 2c. Release notes: ship the draft written for this release ---
+# The API files it as a Draft when it starts; nothing reaches staff until it is published in
+# Super Admin > Release notes. See release-notes\release-notes.ps1.
+. (Join-Path $Repo 'release-notes\release-notes.ps1')
+$releaseVersion = if ($adminBuild) { $adminBuild.Version } else { Get-Date -Format 'yyyy.MM.dd.HHmm' }
+$draftShipped = Export-ReleaseDraft -Repo $Repo -Stage $stage -Version $releaseVersion
+
 # --- 3. Schema before code, while the server is still untouched ---
 # A migration failure aborts the deploy with production still up and running the
 # old build, rather than leaving new code against a schema that hasn't caught up.
@@ -129,6 +136,9 @@ if ($SkipUi) {
 }
 $liveTouch = Get-UiBuild $srvTouch
 if ($liveTouch) { Write-Host "Touch UI untouched, still $($liveTouch.Version)." -ForegroundColor DarkGray }
+
+# --- 6. Release notes: file the draft away and record exactly what went out ---
+Complete-ReleaseDeploy -Repo $Repo -Version $releaseVersion -DraftShipped $draftShipped
 
 $count = (Get-ChildItem $Server -Recurse -File).Count
 Write-Host "Deployed $count files to $Server (robocopy rc=$rc)." -ForegroundColor Green

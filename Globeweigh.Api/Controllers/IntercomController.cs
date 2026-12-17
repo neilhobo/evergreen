@@ -1,3 +1,5 @@
+using Globeweigh.Api.Auth;
+using Globeweigh.Api.Data;
 using Globeweigh.Api.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -12,15 +14,31 @@ public class IntercomController : ControllerBase
 {
     private readonly IntercomService _intercom;
 
-    public IntercomController(IntercomService intercom) => _intercom = intercom;
+    private readonly GbEvergreenContext _db;
+
+    public IntercomController(IntercomService intercom, GbEvergreenContext db)
+    {
+        _intercom = intercom;
+        _db = db;
+    }
 
     /// <summary>Connection, ringing state, recent rings and the event log. Polled by the Intercom page.</summary>
     [HttpGet("status")]
     public ActionResult<IntercomStatusDto> GetStatus() => _intercom.GetStatus();
 
     /// <summary>The call in progress, if any. Polled by every admin app for the incoming-call overlay.</summary>
+    /// <remarks>
+    /// A user who is not to get the calls (Admin > Staff (Login) > Custom Configurations; Sales
+    /// by default) is told there is no intercom at all, which is what an unconfigured API
+    /// answers: their overlay never rings and drops back to its slow poll.
+    /// </remarks>
     [HttpGet("call")]
-    public ActionResult<IntercomCallDto> GetCall() => _intercom.GetCall();
+    public async Task<ActionResult<IntercomCallDto>> GetCall(CancellationToken ct = default)
+    {
+        if (!await IntercomCallAccess.SeesCallsAsync(_db, this.GetUserId(), ct))
+            return new IntercomCallDto { Enabled = false };
+        return _intercom.GetCall();
+    }
 
     /// <summary>Takes the call. First to answer wins; anyone after gets 409 naming who has it.</summary>
     [HttpPost("rings/{id:int}/answer")]
